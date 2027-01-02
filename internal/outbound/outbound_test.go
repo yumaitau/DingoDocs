@@ -284,3 +284,87 @@ func TestClientStripsZoneWhenDialingPinnedAddress(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+func TestAssertOperatorHTTPURL(t *testing.T) {
+	allowedProd := []string{
+		"https://siem.example.com/ingest",
+		"https://siem.corp.internal/ingest",
+		"https://collector.local:8443/events",
+		"https://10.0.0.15:8443/ingest",
+		"https://192.168.1.50/hook",
+		"https://127.0.0.1:8443/hook",
+		"https://[::1]:8443/hook",
+	}
+	for _, raw := range allowedProd {
+		if _, err := AssertOperatorHTTPURL(raw, false); err != nil {
+			t.Errorf("production should accept operator HTTPS URL %q: %v", raw, err)
+		}
+		if _, err := AssertOperatorHTTPURL(raw, true); err != nil {
+			t.Errorf("dev should accept operator HTTPS URL %q: %v", raw, err)
+		}
+	}
+
+	httpURLs := []string{
+		"http://127.0.0.1:9000/ingest",
+		"http://siem.corp.internal:8080/ingest",
+		"http://10.20.30.40/ingest",
+	}
+	for _, raw := range httpURLs {
+		if _, err := AssertOperatorHTTPURL(raw, false); err == nil {
+			t.Errorf("production must refuse plain HTTP operator URL %q", raw)
+		}
+		if _, err := AssertOperatorHTTPURL(raw, true); err != nil {
+			t.Errorf("dev should accept plain HTTP operator URL %q: %v", raw, err)
+		}
+	}
+
+	alwaysRefused := []string{
+		"",
+		"not-a-url",
+		"ftp://siem.corp.internal/ingest",
+		"file:///etc/passwd",
+		"https://user:pass@siem.corp.internal/ingest",
+		"http://user@127.0.0.1:9000/ingest",
+		"https:///no-host",
+	}
+	for _, raw := range alwaysRefused {
+		if _, err := AssertOperatorHTTPURL(raw, true); err == nil {
+			t.Errorf("expected operator URL %q to be refused", raw)
+		}
+	}
+}
+
+func TestOperatorClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/ok", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	// Dev client reaches loopback HTTP and refuses redirects.
+	devClient := OperatorClient(true, 2*time.Second)
+	resp, err := devClient.Get(srv.URL + "/ok")
+	if err != nil {
+		t.Fatalf("dev operator client should reach loopback: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", resp.StatusCode)
+	}
+	if _, err := devClient.Get(srv.URL + "/redirect"); err == nil {
+		t.Fatal("operator client must refuse redirects")
+	}
+
+	// Production client refuses plain HTTP and enforces TLS 1.2+.
+	prodClient := OperatorClient(false, 2*time.Second)
+	if _, err := prodClient.Get(srv.URL + "/ok"); err == nil {
+		t.Fatal("production operator client must refuse plain HTTP")
+	}
+	st, ok := prodClient.Transport.(*safeTransport)
+	if !ok || st.base == nil || st.base.TLSClientConfig == nil || st.base.TLSClientConfig.MinVersion != 0x0303 {
+		t.Fatalf("expected TLS 1.2 min version on OperatorClient transport")
+	}
+}

@@ -5,6 +5,7 @@
 //	dingodocs migrate status         # list pending migrations
 //	dingodocs verify-report-exports  # audit stored report exports against report_versions metadata/content
 //	dingodocs verify-evidence        # audit stored evidence objects against database metadata/checksums
+//	dingodocs siem-resend            # queue audit events again that SIEM delivery has given up
 //	dingodocs <tooling cmd>          # export-findings | import-findings | export-templates | gate | seed | mcp
 package main
 
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"dingodocs/internal/app/integrationsops"
 	"dingodocs/internal/app/reports"
 	"dingodocs/internal/app/tooling"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/config"
 	"dingodocs/internal/db"
 	"dingodocs/internal/db/migrate"
@@ -41,7 +44,7 @@ func main() {
 }
 
 func usage() error {
-	names := "serve, migrate, verify-report-exports, verify-evidence, erase-client"
+	names := "serve, migrate, verify-report-exports, verify-evidence, erase-client, siem-resend"
 	for _, c := range tooling.Commands() {
 		names += ", " + c.Name
 	}
@@ -49,7 +52,7 @@ func usage() error {
 }
 
 func known(command string) bool {
-	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "erase-client" {
+	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "erase-client" || command == "siem-resend" {
 		return true
 	}
 	for _, c := range tooling.Commands() {
@@ -83,6 +86,8 @@ func run(ctx context.Context, args []string) error {
 		return runClientErasure(ctx, args[1:])
 	case "verify-evidence":
 		return runVerifyEvidence(ctx, args[1:])
+	case "siem-resend":
+		return runResendSIEM(ctx, args[1:])
 	case "-h", "--help", "help":
 		return usage()
 	}
@@ -115,10 +120,14 @@ func runMigrate(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.DatabaseURL == "" {
-		return errors.New("DATABASE_URL is not set")
+	migrationURL := strings.TrimSpace(cfg.Get("MIGRATION_DATABASE_URL"))
+	if migrationURL == "" {
+		migrationURL = cfg.DatabaseURL
 	}
-	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if migrationURL == "" {
+		return errors.New("MIGRATION_DATABASE_URL or DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, migrationURL, cfg.Production)
 	if err != nil {
 		return err
 	}
@@ -159,10 +168,14 @@ func runVerifyReportExports(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.DatabaseURL == "" {
-		return errors.New("DATABASE_URL is not set")
+	migrationURL := strings.TrimSpace(cfg.Get("MIGRATION_DATABASE_URL"))
+	if migrationURL == "" {
+		migrationURL = cfg.DatabaseURL
 	}
-	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if migrationURL == "" {
+		return errors.New("MIGRATION_DATABASE_URL or DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, migrationURL, cfg.Production)
 	if err != nil {
 		return err
 	}
@@ -194,10 +207,14 @@ func runVerifyEvidence(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.DatabaseURL == "" {
-		return errors.New("DATABASE_URL is not set")
+	migrationURL := strings.TrimSpace(cfg.Get("MIGRATION_DATABASE_URL"))
+	if migrationURL == "" {
+		migrationURL = cfg.DatabaseURL
 	}
-	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if migrationURL == "" {
+		return errors.New("MIGRATION_DATABASE_URL or DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, migrationURL, cfg.Production)
 	if err != nil {
 		return err
 	}
@@ -214,6 +231,28 @@ func runVerifyEvidence(ctx context.Context, args []string) error {
 		return fmt.Errorf("verify-evidence found %d discrepancy(ies)", result.IssueCount)
 	}
 	return nil
+}
+
+func runResendSIEM(ctx context.Context, args []string) error {
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			_, err := fmt.Fprint(os.Stdout, audit.ResendSIEMUsage)
+			return err
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	return audit.RunResendSIEM(ctx, server.NewDeps(ctx, cfg, database).Audit, args, os.Stdout)
 }
 
 func serve(ctx context.Context, licence *integrationsops.Licence) error {
@@ -233,7 +272,18 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	}
 	defer database.Close()
 	if cfg.MigrateOnServe {
-		if _, err := migrate.Run(ctx, database.Pool, migrations.FS); err != nil {
+		migrationURL := strings.TrimSpace(cfg.Get("MIGRATION_DATABASE_URL"))
+		if migrationURL != "" && migrationURL != cfg.DatabaseURL {
+			migDB, err := db.Open(ctx, migrationURL, cfg.Production)
+			if err != nil {
+				return fmt.Errorf("migrate on serve (MIGRATION_DATABASE_URL): %w", err)
+			}
+			_, migErr := migrate.Run(ctx, migDB.Pool, migrations.FS)
+			migDB.Close()
+			if migErr != nil {
+				return fmt.Errorf("migrate on serve: %w", migErr)
+			}
+		} else if _, err := migrate.Run(ctx, database.Pool, migrations.FS); err != nil {
 			return fmt.Errorf("migrate on serve: %w", err)
 		}
 	}
@@ -244,6 +294,22 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 		logx.Warn("db.tenant_rls.probe_failed", map[string]any{"errorType": fmt.Sprintf("%T", rlsErr)})
 	} else if rlsActive {
 		logx.Info("db.tenant_rls.active", map[string]any{"role": db.TenantRole})
+	}
+	if cfg.Production {
+		privCtx, cancelPriv := context.WithTimeout(ctx, 5*time.Second)
+		roleName, isSuper, isOwner, hasMutable, privErr := database.CheckAuditTablePrivilege(privCtx)
+		cancelPriv()
+		if privErr != nil {
+			logx.Warn("db.audit_table_privilege_probe_failed", map[string]any{"errorType": fmt.Sprintf("%T", privErr)})
+		} else if isSuper || isOwner || hasMutable {
+			logx.Warn("db.audit_table_owner_warning", map[string]any{
+				"role":                roleName,
+				"isSuperuser":         isSuper,
+				"isOwner":             isOwner,
+				"hasMutablePrivilege": hasMutable,
+				"detail":              "DATABASE_URL connects as a superuser, owns audit_events, or holds UPDATE/DELETE/TRUNCATE privileges on audit_events; use a non-owner runtime role with SELECT and INSERT only on audit_events and run migrations with MIGRATION_DATABASE_URL",
+			})
+		}
 	}
 	deps := server.NewDeps(ctx, cfg, database)
 	if err := server.Provide(deps); err != nil {
@@ -273,6 +339,11 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 		return err
 	}
 	defer integrationsops.Stop(deps, 15*time.Second)
+	var siemWorker *audit.SIEMWorker
+	if cfg.Get("JOB_RUNTIME") != "disabled" {
+		siemWorker = deps.Audit.StartSIEMWorker(ctx)
+		defer siemWorker.Stop(10 * time.Second)
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(listener) }()
 	select {

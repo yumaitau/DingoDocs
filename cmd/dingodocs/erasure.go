@@ -6,8 +6,10 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"strings"
 
 	"dingodocs/internal/app/engagements"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/config"
 	"dingodocs/internal/db"
 )
@@ -38,7 +40,8 @@ func runClientErasure(ctx context.Context, args []string) error {
 		return err
 	}
 	defer database.Close()
-	report, err := engagements.EraseClient(ctx, database, cfg.Get("LOCAL_STORAGE_ROOT"), *org, *client, *confirm)
+	auditLogger := &audit.Logger{DB: database, SIEMWebhookURL: strings.TrimSpace(cfg.Get("SIEM_WEBHOOK_URL")), Production: cfg.Production}
+	report, err := engagements.EraseClientWithAudit(ctx, database, auditLogger, cfg.Get("LOCAL_STORAGE_ROOT"), *org, *client, *confirm)
 	if report.Status != "" {
 		if writeErr := json.NewEncoder(os.Stdout).Encode(report); writeErr != nil {
 			return writeErr

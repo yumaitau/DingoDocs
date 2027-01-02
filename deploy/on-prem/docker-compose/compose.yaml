@@ -34,7 +34,11 @@ services:
       NODE_ENV: production
       PORT: "3000"
       HOSTNAME: 0.0.0.0
-      DATABASE_URL: postgres://dingodocs:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/dingodocs
+      # Without DINGODOCS_DATABASE_URL in .env, the application connects as a
+      # PostgreSQL superuser, which table privileges do not restrict. To run it
+      # with a role of its own, follow "PostgreSQL roles and row-level security"
+      # in docs/deployment.md. Create the roles before you set this.
+      DATABASE_URL: ${DINGODOCS_DATABASE_URL:-postgres://dingodocs:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/dingodocs}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?Set INTEGRATION_ENCRYPTION_KEY}
       APP_URL: https://${DINGODOCS_DOMAIN:?Set DINGODOCS_DOMAIN}
@@ -133,6 +137,8 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://dingodocs:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/dingodocs
+      # Set together with DINGODOCS_DATABASE_URL: the role that owns the tables.
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

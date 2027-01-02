@@ -262,37 +262,29 @@ az role assignment create --assignee-object-id "$MI_PRINCIPAL_ID" --assignee-pri
 
 DingoDocs isolates multi-tenant organisation data with **PostgreSQL Row-Level Security** in addition to application-level tenant predicates. Inside every `db.WithTenant()` transaction, DingoDocs executes `SET LOCAL ROLE dingodocs_tenant` and sets `app.organisation_id`.
 
-On Azure Database for PostgreSQL Flexible Server, the server administrator (`azure_pg_admin`) holds `CREATEROLE`, so migration `0016` creates `dingodocs_tenant` automatically if the migration runs as the server administrator. For **strict least privilege in production**, create a dedicated non-superuser application user `dingodocs_app` and execute the following DBA script over a private VNet bastion/jump host after the initial migration:
+On Azure Database for PostgreSQL Flexible Server, the server administrator (`azure_pg_admin`) holds `CREATEROLE`, so migration `0016` creates `dingodocs_tenant` automatically if the migration runs as the server administrator. For **strict least privilege in production**, use separate roles: `dingodocs_migrator` owns the tables and migrates, `dingodocs_app` runs the application.
+
+Follow [Separate the roles](../deployment.md#separate-the-roles) from a jump host in the VNet, with the server administrator's connection as `ADMIN_URL`. The steps run `deploy/postgres/separate-roles.sql` before and after the migration. Stop the application first (`minReplicas=0`, or scale the AKS deployment to 0). The administrator must be allowed to create a role with `BYPASSRLS`. Check this first:
 
 ```sql
--- Run once as Azure PostgreSQL server administrator (azure_pg_admin):
-CREATE ROLE dingodocs_app LOGIN PASSWORD '<high-entropy-password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dingodocs_tenant') THEN
-    CREATE ROLE dingodocs_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-  END IF;
-END $$;
-
-GRANT CONNECT ON DATABASE dingodocs TO dingodocs_app;
-GRANT USAGE ON SCHEMA public TO dingodocs_app, dingodocs_tenant;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dingodocs_app, dingodocs_tenant;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dingodocs_app, dingodocs_tenant;
-GRANT dingodocs_tenant TO dingodocs_app;
-
--- Run as the migration-owning user so future migrations inherit grants:
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dingodocs_app, dingodocs_tenant;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO dingodocs_app, dingodocs_tenant;
+-- rolbypassrls must be 't' on PostgreSQL 16 and later:
+SELECT current_user, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = current_user;
 ```
 
-Update Key Vault secret `dingodocs-database-url` to use `dingodocs_app` (with `?sslmode=require`), restart the Container App / AKS pods, and verify RLS enforcement:
+If it is not, read [Managed PostgreSQL](../deployment.md#managed-postgresql) and keep one role for both tasks.
+
+The templates hand one connection, the Key Vault secret `dingodocs-database-url`, to the application and to the migration. Before you change it to `dingodocs_app`, give the migration its own connection. Otherwise the next upgrade stops with `permission denied`.
+
+- **Container Apps:** add a second Key Vault secret with the connection of `dingodocs_migrator`. In `deploy/azure/bicep/modules/container-apps.bicep`, add it to the `secrets` of the migration job and to its `env` as `MIGRATION_DATABASE_URL`.
+- **AKS:** add `MIGRATION_DATABASE_URL` to `externalSecret.data` in `values-azure-aks.yaml`. The chart gives the same secret to the `initContainer` and to the web container, so the web pods can read this connection too. They do not use it.
+
+Then change `dingodocs-database-url` to `dingodocs_app` (with `?sslmode=require`), start the application again, and verify:
 
 ```sql
--- Connect as dingodocs_app and verify (must return 't' on PostgreSQL 16+):
-SELECT current_user, pg_has_role(current_user, 'dingodocs_tenant', 'SET') AS rls_active;
+-- Connect as dingodocs_app (must return 't', 't' and 'f' on PostgreSQL 16+):
+SELECT pg_has_role(current_user, 'dingodocs_tenant', 'SET') AS rls_active,
+       (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypass_rls,
+       has_table_privilege(current_user, 'audit_events', 'UPDATE, DELETE, TRUNCATE') AS can_change_audit_log;
 ```
 
 Confirm `db.tenant_rls.inactive` does **not** appear in Log Analytics (`ContainerAppConsoleLogs_CL` or `ContainerLogV2`).
@@ -503,7 +495,7 @@ This creates a verified bundle containing `dingodocs.dump` (`pg_dump -Fc`), `blo
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/ready` returns HTTP `503`                                   | PostgreSQL TLS/DNS unreachable, Blob container missing, or Managed Identity missing `Storage Blob Data Contributor`                 | Inspect Container App / pod logs for `readiness.failed`; verify Private DNS links and RBAC assignments (`verify-azure.sh`)        |
 | Evidence download returns `403 AuthorizationPermissionMismatch`   | Managed Identity has `Storage Blob Data Contributor` but is missing **`Storage Blob Delegator`** needed to sign User Delegation SAS | Assign built-in role `Storage Blob Delegator` on the Storage Account to `dingo-prod-mi` and wait 2–5 minutes for RBAC propagation |
-| Logs show `db.tenant_rls.inactive`                                | Application PostgreSQL user is not a member of `dingodocs_tenant` or lacks `SET` privilege on PostgreSQL 16                         | Execute the DBA SQL script in Section 6 and restart app replicas                                                                  |
+| Logs show `db.tenant_rls.inactive`                                | Application PostgreSQL user is not a member of `dingodocs_tenant` or lacks `SET` privilege on PostgreSQL 16                         | Follow Section 6 and restart app replicas                                                                                         |
 | Entra ID login fails with `AADSTS50011: reply URL does not match` | Legacy Better Auth 1.6 callback URL (`/api/auth/oauth2/callback/...`) registered instead of 1.7 path                                | Update Entra App Registration Redirect URI to `https://<PUBLIC_ORIGIN>/api/auth/callback/microsoft-entra-id`                      |
 | Evidence upload > 32 MiB fails with HTTP `413`                    | Application Gateway WAF or Ingress `proxy-body-size` below 110 MiB                                                                  | Increase WAF `maxRequestBodySizeInKb` to `131072` (128 MiB) or Ingress `proxy-body-size: 110m`                                    |
 | Report PDF generation returns HTTP `504`                          | Proxy read timeout left at default 30–60s                                                                                           | Set Application Gateway backend timeout / Ingress `proxy-read-timeout` to `180` seconds                                           |

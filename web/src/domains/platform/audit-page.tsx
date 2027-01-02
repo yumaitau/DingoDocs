@@ -10,9 +10,20 @@ import { field, Filter, PageLoading, usePageData } from "./ui";
 
 type AuditPagination = { page: number; pageSize: number; total: number };
 
+type AuditSIEMStatus = {
+  configured: boolean;
+  waiting: number;
+  deadLetter: number;
+  lastConfirmedDeliveryAt?: string | null;
+  lastFailureAt?: string | null;
+  lastError?: string | null;
+};
+
 type AuditData = {
   filters: { q: string; action: string; targetType: string; format: string };
   csvHref: string;
+  exportLimit?: number;
+  siem?: AuditSIEMStatus | null;
   pagination?: AuditPagination;
   rows: Array<{
     id: string;
@@ -25,10 +36,17 @@ type AuditData = {
     impersonatedUserId?: string | null;
     impersonatedUserName?: string | null;
     impersonatedUserEmail?: string | null;
+    apiKeyId?: string | null;
+    apiKeyKind?: string | null;
+    apiKeyPrefix?: string | null;
+    serviceAccountId?: string | null;
+    serviceAccountName?: string | null;
     requestId: string | null;
     createdAtLabel: string;
   }>;
 };
+
+const DEFAULT_EXPORT_LIMIT = 10_000;
 
 function auditHref(filters: AuditData["filters"], page?: number) {
   const params = new URLSearchParams();
@@ -81,7 +99,8 @@ export default function AuditPage() {
     }
   }, [wantsCsv, csvHref, isPlaceholderData]);
   if (!data || wantsCsv) return <PageLoading />;
-  const { filters, rows } = data;
+  const { filters, rows, siem } = data;
+  const exportLimit = data.exportLimit ?? DEFAULT_EXPORT_LIMIT;
   const pagination: AuditPagination = data.pagination ?? {
     page: 1,
     pageSize: Math.max(rows.length, 50),
@@ -89,6 +108,11 @@ export default function AuditPage() {
   };
   const lastPage = Math.ceil(pagination.total / pagination.pageSize);
   const hasFilters = Boolean(filters.q || filters.action || filters.targetType);
+  const exportWillTruncate = pagination.total > exportLimit;
+  const siemHasWarning = Boolean(
+    siem &&
+    (siem.deadLetter > 0 || (siem.lastError && siem.lastError.length > 0)),
+  );
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,6 +132,43 @@ export default function AuditPage() {
         description="Append-only security and business events for the active organisation."
       />
       <div ref={listRef} className="space-y-4 px-4 py-6 sm:px-6">
+        {siem ? (
+          <section
+            aria-label="SIEM delivery status"
+            className={cn(
+              "rounded-xl border px-4 py-3 text-xs",
+              siemHasWarning
+                ? "border-amber-300 bg-amber-50 text-amber-950"
+                : "border-slate-200 bg-paper text-slate-700",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-medium">
+                SIEM forwarding:{" "}
+                {siem.configured ? "Configured" : "Not configured"}
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <span>Waiting: {siem.waiting}</span>
+                <span>Given up: {siem.deadLetter}</span>
+                <span>
+                  Last confirmed delivery:{" "}
+                  {siem.lastConfirmedDeliveryAt || "None yet"}
+                </span>
+              </div>
+            </div>
+            {siemHasWarning ? (
+              <p className="mt-2 font-medium text-amber-900" role="alert">
+                {siem.deadLetter > 0
+                  ? `SIEM delivery warning: ${siem.deadLetter} event(s) given up. The operator can send them again with dingodocs siem-resend.`
+                  : "SIEM delivery warning: events are waiting and will be tried again."}
+                {siem.lastError ? ` · Last error: ${siem.lastError}` : ""}
+                {siem.lastFailureAt
+                  ? ` · Last failure: ${siem.lastFailureAt}`
+                  : ""}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
         <form
           key={JSON.stringify(filters)}
           action="/audit"
@@ -122,7 +183,7 @@ export default function AuditPage() {
               defaultValue={filters.q}
               maxLength={200}
               name="q"
-              placeholder="Action, target, or actor"
+              placeholder="Action, target, actor, or key"
               type="search"
             />
           </Filter>
@@ -158,6 +219,16 @@ export default function AuditPage() {
             </Button>
           </div>
         </form>
+        {exportWillTruncate ? (
+          <div
+            className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+            role="alert"
+          >
+            CSV export is limited to {exportLimit.toLocaleString()} events (
+            {pagination.total.toLocaleString()} matching). Narrow the filters to
+            export all matching events.
+          </div>
+        ) : null}
         {rows.length ? (
           <p className="text-sm text-slate-600" role="status">
             {auditPageRange(pagination)}
@@ -206,6 +277,19 @@ export default function AuditPage() {
                         {row.actorId?.slice(0, 8) || "system"}
                       </span>
                     )}
+                    {row.apiKeyKind === "service" ? (
+                      <p className="mt-0.5 text-[11px] text-sky-900">
+                        Service key:{" "}
+                        {row.serviceAccountName ||
+                          row.serviceAccountId?.slice(0, 8) ||
+                          "Service account"}
+                        {row.apiKeyPrefix ? ` (${row.apiKeyPrefix})` : ""}
+                      </p>
+                    ) : row.apiKeyKind === "personal" && row.apiKeyPrefix ? (
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Personal API key ({row.apiKeyPrefix})
+                      </p>
+                    ) : null}
                     {row.impersonatedUserName ||
                     row.impersonatedUserEmail ||
                     row.impersonatedUserId ? (

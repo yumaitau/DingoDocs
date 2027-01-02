@@ -90,6 +90,7 @@ func (h appHandlers) stateAction(perm authz.Permission, fallback string, run fun
 				httpx.WriteError(w, r, err)
 				return
 			}
+			authz.RecordInBandRefusal(h.s.auditLogger(), r, a, err)
 			writeState(w, SecretActionState{Error: userFacingError(err, fallback)})
 			return
 		}
@@ -105,6 +106,7 @@ func (h appHandlers) stateAction(perm authz.Permission, fallback string, run fun
 			return
 		}
 		if err != nil {
+			authz.RecordInBandRefusal(h.s.auditLogger(), r, a, err)
 			writeState(w, SecretActionState{Error: userFacingError(err, fallback)})
 			return
 		}

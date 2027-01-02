@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/httpx"
 )
 
@@ -129,7 +130,7 @@ func TestClientErasureResumesStorage(t *testing.T) {
 	}
 	r := ErasureReceipt{OrganisationID: org, ClientID: id, Status: "storage pending", LocalFiles: 1, RecordedAt: time.Now()}
 	marker := httpx.NewUUID()
-	if err := recordErasure(e.ctx, e.db.Pool, r, "client.erasure.pending", marker); err != nil {
+	if err := recordErasure(e.ctx, &audit.Logger{DB: e.db}, r, "client.erasure.pending", marker); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := EraseClient(e.ctx, e.db, t.TempDir(), org, id, "ERASE:"+id); err == nil {

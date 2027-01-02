@@ -747,6 +747,13 @@ func (h *handler) requireSession(w http.ResponseWriter, r *http.Request) *sessio
 		writeBAError(w, errUnauthorized)
 		return nil
 	}
+	audit.SetPrincipal(r.Context(), audit.Principal{ActorID: res.User.ID})
+	if res.Session.ImpersonatedBy != nil && *res.Session.ImpersonatedBy != "" {
+		audit.SetImpersonation(r.Context(), audit.Impersonation{
+			ImpersonatedBy:     *res.Session.ImpersonatedBy,
+			ImpersonatedUserID: res.User.ID,
+		})
+	}
 	return res
 }
 
@@ -1089,6 +1096,13 @@ func (h *handler) tokenSession(w http.ResponseWriter, r *http.Request) *session.
 		// resolveUserId: ctx.error("UNAUTHORIZED") for HTTP callers.
 		writeBAError(w, errUnauthorizedBare)
 		return nil
+	}
+	audit.SetPrincipal(r.Context(), audit.Principal{ActorID: res.User.ID})
+	if res.Session.ImpersonatedBy != nil && *res.Session.ImpersonatedBy != "" {
+		audit.SetImpersonation(r.Context(), audit.Impersonation{
+			ImpersonatedBy:     *res.Session.ImpersonatedBy,
+			ImpersonatedUserID: res.User.ID,
+		})
 	}
 	return res
 }

@@ -71,7 +71,7 @@ pnpm install
 pnpm build   # produces bin/dingodocs
 ```
 
-2. Provision PostgreSQL 16+ (prefer a dedicated non-superuser user as shown under [PostgreSQL roles and row-level security](#postgresql-roles-and-row-level-security)) and a private storage directory (`chmod 0700`).
+2. Provision PostgreSQL 16+ and, for production, [separate roles](#separate-the-roles) (those steps include the migration in step 3), and a private storage directory (`chmod 0700`).
 3. Inspect and apply migrations:
 
 ```bash
@@ -140,10 +140,11 @@ All runtime configuration is supplied via environment variables. Secrets must ne
 
 ### Database and migrations
 
-| Variable                     | Default  | Production rule / Notes                                                                                                                                                                        |
-| ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`               | required | PostgreSQL connection URI. Production refuses the on-prem placeholder password (`replace-with-random-password`) and warns on `dingodocs:dingodocs` or `sslmode=disable` against a remote host. |
-| `DINGODOCS_MIGRATE_ON_SERVE` | `false`  | When exact string `true`, `dingodocs serve` runs embedded migrations before listening. Leave `false` in multi-replica deployments and run `dingodocs migrate` as a one-shot job instead.       |
+| Variable                     | Default  | Production rule / Notes                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`               | required | PostgreSQL connection URI for the runtime server. Production refuses the on-prem placeholder password (`replace-with-random-password`) and warns on `dingodocs:dingodocs`, `sslmode=disable` against a remote host, or connecting as a superuser or owner of `audit_events` (`db.audit_table_owner_warning`).                                                                                                          |
+| `MIGRATION_DATABASE_URL`     | unset    | Optional PostgreSQL connection URI used by `dingodocs migrate` (and `DINGODOCS_MIGRATE_ON_SERVE=true`). Falls back to `DATABASE_URL` when unset. Set this to the table-owning `dingodocs_migrator` role when `DATABASE_URL` connects as a non-owner `dingodocs_app` runtime role. In the Compose files, `DINGODOCS_DATABASE_URL` in `.env` is the application's connection ([steps](#with-the-bundled-compose-files)). |
+| `DINGODOCS_MIGRATE_ON_SERVE` | `false`  | When exact string `true`, `dingodocs serve` runs embedded migrations before listening. Leave `false` in multi-replica deployments and run `dingodocs migrate` as a one-shot job instead.                                                                                                                                                                                                                               |
 
 ### Authentication, sessions, and identity providers
 
@@ -190,26 +191,26 @@ All runtime configuration is supplied via environment variables. Secrets must ne
 
 ### Background jobs, upload limits, and integrations
 
-| Variable                          | Default                    | Production rule / Notes                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JOB_RUNTIME`                     | enabled                    | Set to `disabled` to stop the in-process background job dispatcher (for dedicated web/worker splits).                                                                                                                                                                                                                                                            |
-| `JOB_LEASE_SECONDS`               | `1800`                     | Job lease duration in seconds (clamped to `60` through `86400`).                                                                                                                                                                                                                                                                                                 |
-| `JOB_POLL_MS`                     | `2000`                     | Polling interval in milliseconds for claiming queued jobs.                                                                                                                                                                                                                                                                                                       |
-| `JOB_DELIVERY_CONCURRENCY`        | `16`                       | Concurrent delivery workers for webhooks, email, and notifications.                                                                                                                                                                                                                                                                                              |
-| `JOB_NODE_CONCURRENCY`            | `2`                        | Concurrent heavy workers (report generation, retention processing).                                                                                                                                                                                                                                                                                              |
-| `INTERNAL_APP_ORIGIN`             | unset                      | Compatibility restriction for external job supervisors calling `/api/internal/jobs/*`. When unset, any loopback `http`/`https` origin is accepted; when set, only that exact origin is accepted.                                                                                                                                                                 |
-| `MAX_UPLOAD_BYTES`                | `104857600` (100 MiB)      | Maximum byte size per uploaded evidence file.                                                                                                                                                                                                                                                                                                                    |
-| `MAX_UPLOAD_REQUEST_BYTES`        | `MAX_UPLOAD_BYTES + 1 MiB` | Maximum aggregate multipart request size for evidence uploads.                                                                                                                                                                                                                                                                                                   |
-| `MAX_EVIDENCE_BYTES_PER_ORG`      | `10737418240` (10 GiB)     | Per-organisation active (non-destroyed) evidence storage quota in bytes across staff, MCP, scanner import archives, derived annotations, and client portal uploads (`0` disables the quota).                                                                                                                                                                     |
-| `MAX_EVIDENCE_UPLOADS_PER_MINUTE` | `60`                       | Maximum evidence files uploaded per 60-second fixed window per actor (user or service account) per organisation across staff REST/MCP and client portal uploads (`0` disables rate limiting).                                                                                                                                                                    |
-| `AI_ENABLED`                      | `false`                    | Enables opt-in AI write-up assistance. Disabled by default; generated output stays draft-only.                                                                                                                                                                                                                                                                   |
-| `OLLAMA_BASE_URL`                 | unset                      | Operator-trusted Ollama origin (the only HTTP/private Ollama URL tenants may select in production).                                                                                                                                                                                                                                                              |
-| `MALWARE_SCAN_URL`                | unset                      | Optional ClamAV/REST malware scan endpoint (`POST` raw evidence bytes; JSON response must include boolean `"clean"`). Unset marks uploads `unavailable`; malformed or failed responses retry while keeping files withheld (`pending`).                                                                                                                           |
-| `LANGUAGE_TOOL_URL`               | unset                      | Optional LanguageTool endpoint for grammar checks of finding write-ups. Only `POST /api/app/findings/engagements/{id}/qa-lint` uses it; no screen does yet. Every finding that was not checked, or only in part, gets an issue that says so. Text after the first 20,000 characters of a finding is not checked. Production accepts public HTTPS addresses only. |
-| `SIEM_WEBHOOK_URL`                | unset                      | Optional HTTPS address that receives some audit events, with at most one attempt each. Sign-ins, evidence uploads and downloads, findings and integration events are not sent, and failed deliveries are not shown. Do not rely on it as the only copy: collect `audit_events` from PostgreSQL. Public HTTPS addresses only.                                     |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`     | unset                      | Optional OTLP/HTTP collector base URL (`http://` or `https://`). When set, DingoDocs exports OpenTelemetry spans as OTLP/HTTP JSON to `<endpoint>/v1/traces` with graceful flush on shutdown. Unset keeps the zero-overhead no-op tracer provider.                                                                                                               |
-| `OTEL_EXPORTER_OTLP_HEADERS`      | unset                      | Optional comma-separated `key=value` headers sent with OTLP/HTTP exports (percent-decoded per OTLP spec, for example `Authorization=Bearer%20<token>`). Never logged.                                                                                                                                                                                            |
-| `OTEL_SERVICE_NAME`               | `dingodocs`                | OpenTelemetry `service.name` resource attribute attached to exported spans when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.                                                                                                                                                                                                                                            |
+| Variable                          | Default                    | Production rule / Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JOB_RUNTIME`                     | enabled                    | Set to `disabled` to stop the in-process background job dispatcher (for dedicated web/worker splits).                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `JOB_LEASE_SECONDS`               | `1800`                     | Job lease duration in seconds (clamped to `60` through `86400`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `JOB_POLL_MS`                     | `2000`                     | Polling interval in milliseconds for claiming queued jobs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `JOB_DELIVERY_CONCURRENCY`        | `16`                       | Concurrent delivery workers for webhooks, email, and notifications.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `JOB_NODE_CONCURRENCY`            | `2`                        | Concurrent heavy workers (report generation, retention processing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `INTERNAL_APP_ORIGIN`             | unset                      | Compatibility restriction for external job supervisors calling `/api/internal/jobs/*`. When unset, any loopback `http`/`https` origin is accepted; when set, only that exact origin is accepted.                                                                                                                                                                                                                                                                                                                                                                           |
+| `MAX_UPLOAD_BYTES`                | `104857600` (100 MiB)      | Maximum byte size per uploaded evidence file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `MAX_UPLOAD_REQUEST_BYTES`        | `MAX_UPLOAD_BYTES + 1 MiB` | Maximum aggregate multipart request size for evidence uploads.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `MAX_EVIDENCE_BYTES_PER_ORG`      | `10737418240` (10 GiB)     | Per-organisation active (non-destroyed) evidence storage quota in bytes across staff, MCP, scanner import archives, derived annotations, and client portal uploads (`0` disables the quota).                                                                                                                                                                                                                                                                                                                                                                               |
+| `MAX_EVIDENCE_UPLOADS_PER_MINUTE` | `60`                       | Maximum evidence files uploaded per 60-second fixed window per actor (user or service account) per organisation across staff REST/MCP and client portal uploads (`0` disables rate limiting).                                                                                                                                                                                                                                                                                                                                                                              |
+| `AI_ENABLED`                      | `false`                    | Enables opt-in AI write-up assistance. Disabled by default; generated output stays draft-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `OLLAMA_BASE_URL`                 | unset                      | Operator-trusted Ollama origin (the only HTTP/private Ollama URL tenants may select in production).                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `MALWARE_SCAN_URL`                | unset                      | Optional ClamAV/REST malware scan endpoint (`POST` raw evidence bytes; JSON response must include boolean `"clean"`). Unset marks uploads `unavailable`; malformed or failed responses retry while keeping files withheld (`pending`).                                                                                                                                                                                                                                                                                                                                     |
+| `LANGUAGE_TOOL_URL`               | unset                      | Optional LanguageTool endpoint for grammar checks of finding write-ups. Only `POST /api/app/findings/engagements/{id}/qa-lint` uses it; no screen does yet. Every finding that was not checked, or only in part, gets an issue that says so. Text after the first 20,000 characters of a finding is not checked. Production accepts public HTTPS addresses only.                                                                                                                                                                                                           |
+| `SIEM_WEBHOOK_URL`                | unset                      | Optional operator-configured SIEM ingest endpoint. Audit events wait in the table `siem_deliveries` until the endpoint confirms them, for more than 7 days of attempts while it is away. `dingodocs siem-resend` queues events again that were given up ([SOP-10](admin/admin-sops.md#10-sop-10-audit-log-verification-siemsentinel-forwarding-and-forensics)). Production requires `https://`, permits internal/private operator addresses, refuses redirects, honours process proxy and `SSL_CERT_FILE`, and surfaces delivery health on `/api/ready` and **Audit Log**. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`     | unset                      | Optional OTLP/HTTP collector base URL (`http://` or `https://`). When set, DingoDocs exports OpenTelemetry spans as OTLP/HTTP JSON to `<endpoint>/v1/traces` with graceful flush on shutdown. Unset keeps the zero-overhead no-op tracer provider.                                                                                                                                                                                                                                                                                                                         |
+| `OTEL_EXPORTER_OTLP_HEADERS`      | unset                      | Optional comma-separated `key=value` headers sent with OTLP/HTTP exports (percent-decoded per OTLP spec, for example `Authorization=Bearer%20<token>`). Never logged.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `OTEL_SERVICE_NAME`               | `dingodocs`                | OpenTelemetry `service.name` resource attribute attached to exported spans when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### CLI, MCP, and test-only variables
 
@@ -220,54 +221,211 @@ All runtime configuration is supplied via environment variables. Secrets must ne
 
 ## PostgreSQL roles and row-level security
 
-Tenant isolation uses PostgreSQL row-level security (RLS) alongside explicit `organisation_id` predicates (see [Security model](security.md#tenant-row-level-security)). Request work switches to the `NOLOGIN` role `dingodocs_tenant`, which is subject to `tenant_isolation` policies.
+Tenant isolation uses PostgreSQL row-level security (RLS) alongside explicit `organisation_id` predicates (see [Security model](security.md#tenant-row-level-security)). Request work switches to the `NOLOGIN` role `dingodocs_tenant`, which is subject to `tenant_isolation` policies. Migration 0016 creates this role if it may.
 
-- **Self-hosted or Docker Compose:** Migration 0016 creates `dingodocs_tenant` and grants it to the migrating user automatically.
-- **Least-privilege non-superuser connecting user (recommended for production):** Run as a DBA/superuser before the first migration, then apply the table/sequence grants as `dingodocs_app` right after `dingodocs migrate`:
+**The bundled Compose files connect as a superuser.** In `docker-compose.yml` and `deploy/on-prem/docker-compose/compose.yaml`, the application and the migrations both sign in as `dingodocs`, the superuser of the bundled PostgreSQL. RLS still applies to request work. Table privileges do not restrict a superuser, so the append-only audit log rests on its triggers and on the application. The server logs `db.audit_table_owner_warning` at startup in production. This connection works, and nothing changes until you take the steps below. They are recommended for production.
 
-```sql
--- 1. As DBA / superuser (before first migration). In psql, \c connects to the new database:
-CREATE DATABASE dingodocs;
-\c dingodocs
-CREATE ROLE dingodocs_app LOGIN PASSWORD '<strong-random-password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-ALTER DATABASE dingodocs OWNER TO dingodocs_app;
-ALTER SCHEMA public OWNER TO dingodocs_app;
-CREATE ROLE dingodocs_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-GRANT dingodocs_tenant TO dingodocs_app;
-GRANT USAGE ON SCHEMA public TO dingodocs_tenant;
+Three roles separate the work:
+
+| Role                 | Used by                                | Rights                                                                                                          |
+| -------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `dingodocs_migrator` | `dingodocs migrate`                    | Owns the tables, types, functions and the schemas `public` and `drizzle`                                        |
+| `dingodocs_app`      | `dingodocs serve`                      | Reads and writes rows, owns nothing. Only `SELECT` and `INSERT` on `audit_events`                               |
+| `dingodocs_tenant`   | Work inside an organisation (no login) | As `dingodocs_app`, limited to one organisation by RLS. Only `INSERT` on `siem_deliveries`, without `BYPASSRLS` |
+
+`dingodocs_app` has `BYPASSRLS`, because sign-in, API keys, SCIM and background jobs work before or across organisations. Without it, reads outside an organisation return no rows and no error.
+
+### Separate the roles
+
+The steps are the same for a new database and for one in use. One file does the database part: [`deploy/postgres/separate-roles.sql`](../deploy/postgres/separate-roles.sql). It creates the roles, hands over everything that exists, and sets the rights. It changes no rows, runs in one transaction and can be run again at any time.
+
+- **Who:** a PostgreSQL superuser runs the file. For a service without one, read [Managed PostgreSQL](#managed-postgresql) first.
+- **When:** in a short maintenance window. DingoDocs has to be stopped from the first step to the last. The file needs a lock on every table and gives up after 15 seconds if something still uses them.
+- **What:** the database must belong to DingoDocs alone, because everything in `public` and `drizzle` is handed over. Objects of extensions stay as they are.
+- **Before:** make a [backup](backup-restore.md), and have the new version's binary or image ready.
+
+Use different random passwords for the two roles. They become part of a URL, so letters and digits only: `openssl rand -hex 32`.
+
+#### With your own PostgreSQL server
+
+For a new installation, first create the database: `CREATE DATABASE dingodocs;`
+
+1. Stop every DingoDocs process. Then put the superuser's connection into a variable and run the file:
+
+```bash
+ADMIN_URL='postgres://postgres:<superuser-password>@db.example.com:5432/dingodocs?sslmode=require'
+psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -f deploy/postgres/separate-roles.sql
 ```
 
-Run `DATABASE_URL="postgres://dingodocs_app:...@host:5432/dingodocs?sslmode=require" dingodocs migrate`, then as `dingodocs_app`:
+2. Set the two passwords. `psql` asks for each one, so it appears in no file or log:
+
+```bash
+psql "$ADMIN_URL" -c '\password dingodocs_migrator'
+psql "$ADMIN_URL" -c '\password dingodocs_app'
+```
+
+3. Migrate as the owner:
+
+```bash
+MIGRATION_DATABASE_URL='postgres://dingodocs_migrator:<migrator-password>@db.example.com:5432/dingodocs?sslmode=require' ./bin/dingodocs migrate
+```
+
+4. Run the file again. It sets the narrower rights on tables that the migration has just created:
+
+```bash
+psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -f deploy/postgres/separate-roles.sql
+```
+
+5. Change `DATABASE_URL` in the server's settings to the application role:
+
+```bash
+DATABASE_URL='postgres://dingodocs_app:<app-password>@db.example.com:5432/dingodocs?sslmode=require'
+```
+
+Keep `MIGRATION_DATABASE_URL` out of the server's settings and give it only to `dingodocs migrate`. The exception is `DINGODOCS_MIGRATE_ON_SERVE=true`, which needs it there.
+
+6. Start the server and [check the result](#check-the-roles).
+
+#### With the bundled Compose files
+
+Run these commands in the folder of the Compose file. For the hardened stack, copy `separate-roles.sql` into that folder and use its name without the path.
+
+1. Stop the application, and run the file in the database container:
+
+```bash
+docker compose stop app
+docker compose up -d --wait postgres
+docker compose exec -T postgres psql -U dingodocs -d dingodocs -v ON_ERROR_STOP=1 < deploy/postgres/separate-roles.sql
+```
+
+2. Set the two passwords:
+
+```bash
+docker compose exec postgres psql -U dingodocs -d dingodocs -c '\password dingodocs_migrator'
+docker compose exec postgres psql -U dingodocs -d dingodocs -c '\password dingodocs_app'
+```
+
+3. Add both connections to `.env`. The host is `postgres`. Leave `POSTGRES_PASSWORD` as it is:
+
+```bash
+MIGRATION_DATABASE_URL=postgres://dingodocs_migrator:<migrator-password>@postgres:5432/dingodocs
+DINGODOCS_DATABASE_URL=postgres://dingodocs_app:<app-password>@postgres:5432/dingodocs
+```
+
+4. Migrate as the owner, then run the file again:
+
+```bash
+docker compose run --rm migrate
+docker compose exec -T postgres psql -U dingodocs -d dingodocs -v ON_ERROR_STOP=1 < deploy/postgres/separate-roles.sql
+```
+
+5. Start everything and [check the result](#check-the-roles):
+
+```bash
+docker compose up -d
+```
+
+The Compose files do not take these steps for you. PostgreSQL runs its setup scripts only on an empty volume, and a changed default connection would stop installations whose database does not have the roles.
+
+### Check the roles
+
+The startup log shows `db.tenant_rls.active` and no `db.audit_table_owner_warning`. In the database, connect as `dingodocs_app`:
+
+```bash
+psql 'postgres://dingodocs_app:<app-password>@db.example.com:5432/dingodocs?sslmode=require'
+docker compose exec postgres psql -U dingodocs_app -d dingodocs   # bundled Compose files
+```
 
 ```sql
--- 2. As dingodocs_app (after migration):
+SELECT current_user,
+       (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
+       (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypass_rls,
+       pg_has_role(current_user, 'dingodocs_tenant', 'SET') AS can_use_tenant_role,
+       has_table_privilege(current_user, 'audit_events', 'UPDATE, DELETE, TRUNCATE') AS can_change_audit_log,
+       (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_events') AS table_owner;
+```
+
+Expect `dingodocs_app`, `f`, `t`, `t`, `f` and `dingodocs_migrator`. On PostgreSQL 15, write `'MEMBER'` instead of `'SET'`.
+
+Later upgrades need only `dingodocs migrate` with `MIGRATION_DATABASE_URL`. Run the file again, with DingoDocs stopped, if a migration has run as another role, or after you have restored a dump.
+
+### Managed PostgreSQL
+
+Services such as Amazon RDS, Cloud SQL and Azure Database for PostgreSQL give you an administrator that is not a superuser. The same file works if that administrator:
+
+- owns the database and the DingoDocs tables, or can grant itself the role that owns them;
+- has `CREATEROLE`; and
+- may create a role with `BYPASSRLS`. In PostgreSQL 16 and later, it needs `BYPASSRLS` itself. In earlier versions PostgreSQL reserves this for superusers, and the provider decides whether there is another way.
+
+Look at the administrator's attributes:
+
+```sql
+SELECT current_user, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = current_user;
+```
+
+Use the administrator's connection as `ADMIN_URL` and follow the steps for your own PostgreSQL server. The file makes the administrator a member of `dingodocs_migrator`, which it needs to run the file again. Do not run `dingodocs serve` as the administrator afterwards.
+
+If the file stops with `permission denied`, nothing has changed. Ask the provider, or keep one role that owns the tables and runs both `migrate` and `serve`. Do not use a `dingodocs_app` without `BYPASSRLS` that does not own the tables. With a single role:
+
+- The owner of a table can change its rights and triggers. Forward audit events to a SIEM (`SIEM_WEBHOOK_URL`).
+- RLS still needs `dingodocs_tenant`. If migration 0016 may not create it, the migration continues and the server logs `db.tenant_rls.inactive`. Application predicates still apply. An administrator can add the role:
+
+```sql
+CREATE ROLE dingodocs_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT dingodocs_tenant TO <your-role>;
+```
+
+Then connect as your role, after `dingodocs migrate`, and restart DingoDocs afterwards:
+
+```sql
+GRANT USAGE ON SCHEMA public TO dingodocs_tenant;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dingodocs_tenant;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dingodocs_tenant;
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE audit_events FROM dingodocs_tenant;
+REVOKE SELECT, UPDATE, DELETE, TRUNCATE ON TABLE siem_deliveries FROM dingodocs_tenant;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dingodocs_tenant;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO dingodocs_tenant;
 ```
 
-- **Managed PostgreSQL (RDS, Cloud SQL, Azure) without `CREATEROLE`:** If migration 0016 cannot create the role, it prints a warning and continues; the server logs `db.tenant_rls.inactive` and runs with application predicates only until a DBA creates `dingodocs_tenant` and grants it to the connecting user as above.
-- **Verify RLS is active:** Confirm `db.tenant_rls.active` in startup logs, or run `SELECT current_user, usesuper, pg_has_role(current_user, 'dingodocs_tenant', 'SET') FROM pg_user WHERE usename = current_user;` as the application user (PostgreSQL 16+; use `'MEMBER'` on PostgreSQL 15).
+Separate roles do not replace an external copy either. Forward audit events and keep off-host backups in both cases.
+
+### Go back
+
+Usually the connection is enough. Set `DATABASE_URL` to the role you used before, or remove `DINGODOCS_DATABASE_URL` from `.env`. Remove `MIGRATION_DATABASE_URL` and start DingoDocs again. A superuser can use the tables whoever owns them, and so can the administrator of a managed service that ran the file. Before you return to separate roles, run the file again.
+
+To undo the hand-over as well, stop DingoDocs, connect to its database as the role that should own everything again, and run:
+
+```sql
+REASSIGN OWNED BY dingodocs_migrator TO CURRENT_USER;
+DROP OWNED BY dingodocs_app;
+DROP OWNED BY dingodocs_migrator;
+DROP ROLE dingodocs_app;
+DROP ROLE dingodocs_migrator;
+```
+
+Keep this order: `DROP OWNED` deletes what a role still owns. Leave out the `DROP ROLE` lines if the roles serve another database on the same server. On managed PostgreSQL, run `GRANT dingodocs_app, dingodocs_migrator TO CURRENT_USER;` first. If `dingodocs_app` existed before the hand-over, run only the first line, and name the previous owner instead of `CURRENT_USER`.
 
 ## Health, monitoring, and logging
 
 - `GET /api/health` (and `HEAD /api/health`): process liveness check; does not touch PostgreSQL or storage. Always returns HTTP `200` while the HTTP listener is responsive, even during database or storage outages.
-- `GET /api/ready`: checks PostgreSQL connectivity (`SELECT 1`), active storage-provider health (including a writeability probe on `LOCAL_STORAGE_ROOT`), and aggregate `background_jobs` counts (`queued`, `running`, `retrying`, `deadLetter`). Returns HTTP `200` (`{"status":"ready",...}`) or HTTP `503` (`{"status":"not_ready"}`) without exposing credentials or raw error text.
+- `GET /api/ready`: checks PostgreSQL connectivity (`SELECT 1`), active storage-provider health (including a writeability probe on `LOCAL_STORAGE_ROOT`), aggregate `background_jobs` counts (`queued`, `running`, `retrying`, `deadLetter`), and SIEM delivery queue status (`siem`: `configured`, `waiting`, `deadLetter`, `lastConfirmedDeliveryAt`, `lastFailureAt`, `lastError`). Returns HTTP `200` (`{"status":"ready",...}`) or HTTP `503` (`{"status":"not_ready"}`) without exposing credentials or raw error text. SIEM delivery backlogs or dead-letters are surfaced in the `siem` object while keeping `/api/ready` HTTP `200` so an external SIEM outage does not take DingoDocs out of service.
 
 Structured JSON logs are written to stdout/stderr. Key operational events to collect and alert on:
 
-| Event                                                                                                                                                                                                                | Level   | Meaning / Alert action                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `server.listening`                                                                                                                                                                                                   | `info`  | Process bound to configured `HOSTNAME:PORT`.                                                                                               |
-| `server.shutdown`                                                                                                                                                                                                    | `info`  | Graceful shutdown started on SIGINT/SIGTERM (20s drain timeout).                                                                           |
-| `db.tenant_rls.active`                                                                                                                                                                                               | `info`  | Confirmed `SET LOCAL ROLE dingodocs_tenant` is active at boot.                                                                             |
-| `db.tenant_rls.inactive`                                                                                                                                                                                             | `warn`  | Tenant RLS role unavailable; **alert** and have DBA create/grant `dingodocs_tenant`.                                                       |
-| `config.insecure_auth_url`, `config.example_database_credential`, `config.database_tls_disabled`, `config.example_storage_credential`, `config.email_verification_disabled`, `config.password_breach_check_disabled` | `warn`  | Non-fatal production hardening warnings emitted at startup. Resolve (or confirm intentional air-gapped policy) before exposing to clients. |
-| `telemetry.otlp.enabled`                                                                                                                                                                                             | `info`  | OTLP/HTTP JSON trace export enabled (logs collector host and service name only; never logs header credentials).                            |
-| `readiness.failed`                                                                                                                                                                                                   | `error` | `/api/ready` failed; inspect the `dependency` field (`database`, `storage`, or `jobs`) and `errorType`.                                    |
-| `http.panic`                                                                                                                                                                                                         | `error` | Unhandled panic recovered; returns HTTP `500` `internal_error` with request ID. **Alert immediately.**                                     |
-| `api.error`                                                                                                                                                                                                          | `error` | Unexpected HTTP 500 error with `requestId` and `errorType`.                                                                                |
+| Event                                                                                                                                                                                                                | Level            | Meaning / Alert action                                                                                                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server.listening`                                                                                                                                                                                                   | `info`           | Process bound to configured `HOSTNAME:PORT`.                                                                                                                                                       |
+| `server.shutdown`                                                                                                                                                                                                    | `info`           | Graceful shutdown started on SIGINT/SIGTERM (20s drain timeout).                                                                                                                                   |
+| `db.tenant_rls.active`                                                                                                                                                                                               | `info`           | Confirmed `SET LOCAL ROLE dingodocs_tenant` is active at boot.                                                                                                                                     |
+| `db.tenant_rls.inactive`                                                                                                                                                                                             | `warn`           | Tenant RLS role unavailable; **alert** and have DBA create/grant `dingodocs_tenant`.                                                                                                               |
+| `db.audit_table_owner_warning`                                                                                                                                                                                       | `warn`           | Production `DATABASE_URL` connects as a superuser or owner of `audit_events`; switch runtime traffic to a non-owner role such as `dingodocs_app` and run migrations with `MIGRATION_DATABASE_URL`. |
+| `audit.siem.retry`, `audit.siem.dead_letter`, `audit.siem.invalid_url`                                                                                                                                               | `warn` / `error` | SIEM delivery is tried again, was given up, or `SIEM_WEBHOOK_URL` is invalid. **Alert on `dead_letter` or rising `siem.waiting`**, and follow SOP-10.                                              |
+| `http.refused`                                                                                                                                                                                                       | `warn`           | Refused API request (`401`, `403`, or `404`) with request ID, path, status, client IP, and authenticated principal when known.                                                                     |
+| `config.insecure_auth_url`, `config.example_database_credential`, `config.database_tls_disabled`, `config.example_storage_credential`, `config.email_verification_disabled`, `config.password_breach_check_disabled` | `warn`           | Non-fatal production hardening warnings emitted at startup. Resolve (or confirm intentional air-gapped policy) before exposing to clients.                                                         |
+| `telemetry.otlp.enabled`                                                                                                                                                                                             | `info`           | OTLP/HTTP JSON trace export enabled (logs collector host and service name only; never logs header credentials).                                                                                    |
+| `readiness.failed`                                                                                                                                                                                                   | `error`          | `/api/ready` failed; inspect the `dependency` field (`database`, `storage`, or `jobs`) and `errorType`.                                                                                            |
+| `http.panic`                                                                                                                                                                                                         | `error`          | Unhandled panic recovered; returns HTTP `500` `internal_error` with request ID. **Alert immediately.**                                                                                             |
+| `api.error`                                                                                                                                                                                                          | `error`          | Unexpected HTTP 500 error with `requestId` and `errorType`.                                                                                                                                        |
 
 Alert on sustained `/api/ready` `503` responses, rising `jobs.deadLetter` counts, any `http.panic` or `db.tenant_rls.inactive`, and repeated authentication failures or lockouts in the audit log.
 
@@ -280,6 +438,7 @@ Alert on sustained `/api/ready` `503` responses, rising `jobs.deadLetter` counts
 - **`/api/ready` returns `503 not_ready`:** Check logs for `readiness.failed` and its `dependency` field:
   - `dependency: "storage"`: verify `LOCAL_STORAGE_ROOT` exists, is owned by `uid 1001` (`dingodocs` in the container), is mounted read-write, and has free disk space; for S3/Azure, check bucket/container reachability and credentials.
   - `dependency: "database"`: check PostgreSQL reachability, TLS (`sslmode`), credentials, and connection limits. Once PostgreSQL recovers, `/api/ready` recovers automatically without restarting DingoDocs.
+- **`dingodocs migrate` stops with `permission denied for schema drizzle`, `permission denied for database` or `must be owner of table`:** The migration does not connect as the role that owns the tables. Set `MIGRATION_DATABASE_URL` to `dingodocs_migrator`. If the tables have not been handed over to it yet, [separate the roles](#separate-the-roles).
 - **`pg_restore` fails on a fresh server with `role "dingodocs_tenant" does not exist`:** Pre-create `dingodocs_tenant` and grant it to the application user before running `pg_restore` (see [Backup and restore](backup-restore.md#restore-onto-a-fresh-server)).
 - **Sign-up or sign-in returns `429 Too many requests`:** The per-IP auth rate limiter triggered. Ensure your reverse proxy sends a single trusted client IP in `X-Forwarded-For` (multi-hop untrusted lists fall back to a shared bucket in production).
 - **`EMAIL_PROVIDER=none` fails to send verification mail:** Setting `EMAIL_PROVIDER=none` requires `REQUIRE_EMAIL_VERIFICATION=false`. For production, configure `smtp` or `ses` with `REQUIRE_EMAIL_VERIFICATION=true`.
@@ -298,7 +457,7 @@ DingoDocs sends no telemetry and checks for no updates. It contacts these servic
 | SIEM, traces, malware scanner, LanguageTool                    | The matching variable is set              | Leave `SIEM_WEBHOOK_URL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `MALWARE_SCAN_URL` or `LANGUAGE_TOOL_URL` unset |
 | AWS licence check                                              | AWS Marketplace images only               | Use the community build                                                                                  |
 
-The breach check, identity providers, malware scanner, traces and the Ollama address you set follow `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. CVE lookups, webhooks, chat, Jira, OpenAI, Anthropic, LanguageTool and the SIEM always connect directly. With either Compose file, set `DINGODOCS_HTTPS_PROXY`, `DINGODOCS_HTTP_PROXY` and `DINGODOCS_NO_PROXY` in `.env` instead. Without internet access, set `PASSWORD_BREACH_CHECK=false`, otherwise sign-up and password changes fail.
+The breach check, identity providers, malware scanner, traces, the SIEM endpoint (`SIEM_WEBHOOK_URL`), and the Ollama address you set follow `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (and honour `SSL_CERT_FILE`). CVE lookups, webhooks, chat, Jira, OpenAI, Anthropic and LanguageTool always connect directly. With either Compose file, set `DINGODOCS_HTTPS_PROXY`, `DINGODOCS_HTTP_PROXY` and `DINGODOCS_NO_PROXY` in `.env` instead. Without internet access, set `PASSWORD_BREACH_CHECK=false`, otherwise sign-up and password changes fail.
 
 ## Known limits
 

@@ -209,7 +209,7 @@ func (s *DomainService) audit(ctx context.Context, actor DomainActor, action, do
 	for k, v := range extra {
 		metadata[k] = v
 	}
-	return insertAudit(ctx, s.DB.Q(ctx), auditRow{
+	return insertAudit(ctx, s.Audit, s.DB, auditRow{
 		OrganisationID: actor.OrganisationID, ActorID: actor.UserID, Action: action,
 		TargetType: "scim_domain", TargetID: domain, Metadata: metadata,
 	})

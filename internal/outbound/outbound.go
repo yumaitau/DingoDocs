@@ -167,6 +167,56 @@ func Client(options Options, timeout time.Duration) *http.Client {
 	}
 }
 
+// AssertOperatorHTTPURL validates an operator-configured HTTP(S) endpoint such
+// as SIEM_WEBHOOK_URL. Unlike AssertPublicHTTPURL (for tenant-supplied URLs),
+// private, internal and loopback addresses set by the deployment operator are
+// permitted. Production deployments require HTTPS (allowHTTP=false); embedded
+// credentials and non-HTTP(S) schemes are always refused.
+func AssertOperatorHTTPURL(raw string, allowHTTP bool) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return nil, &URLError{"URL is invalid"}
+	}
+	if u.User != nil {
+		return nil, &URLError{"URL must not include credentials"}
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		if !allowHTTP {
+			return nil, &URLError{"URL must use HTTPS"}
+		}
+	default:
+		return nil, &URLError{"URL must use HTTP or HTTPS"}
+	}
+	if normaliseHost(u.Hostname()) == "" {
+		return nil, &URLError{"URL is invalid"}
+	}
+	return u, nil
+}
+
+// OperatorClient returns an HTTP client for operator-configured internal or
+// external endpoints (such as SIEM_WEBHOOK_URL). It permits private/internal
+// destinations, honours the process proxy and CA bundle, enforces TLS 1.2+,
+// and refuses redirects and non-HTTPS URLs when allowHTTP is false.
+func OperatorClient(allowHTTP bool, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	tr.TLSHandshakeTimeout = timeout
+	tr.ResponseHeaderTimeout = timeout
+	return &http.Client{
+		Transport: &safeTransport{base: tr, allowHTTP: allowHTTP},
+		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return &URLError{"Redirects are not permitted"}
+		},
+	}
+}
+
 type safeTransport struct {
 	base      *http.Transport
 	allowHTTP bool

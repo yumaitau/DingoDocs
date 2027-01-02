@@ -120,11 +120,14 @@ func (res *Resolver) Session(w http.ResponseWriter, r *http.Request) (*session.R
 	if err != nil {
 		return nil, err
 	}
-	if result != nil && result.Session.ImpersonatedBy != nil && *result.Session.ImpersonatedBy != "" {
-		audit.SetImpersonation(r.Context(), audit.Impersonation{
-			ImpersonatedBy:     *result.Session.ImpersonatedBy,
-			ImpersonatedUserID: result.User.ID,
-		})
+	if result != nil {
+		audit.SetPrincipal(r.Context(), audit.Principal{ActorID: result.User.ID})
+		if result.Session.ImpersonatedBy != nil && *result.Session.ImpersonatedBy != "" {
+			audit.SetImpersonation(r.Context(), audit.Impersonation{
+				ImpersonatedBy:     *result.Session.ImpersonatedBy,
+				ImpersonatedUserID: result.User.ID,
+			})
+		}
 	}
 	if cached != nil {
 		cached.mu.Lock()
@@ -188,6 +191,7 @@ func (res *Resolver) OrganisationContext(w http.ResponseWriter, r *http.Request)
 	if org == nil {
 		return Actor{}, apperr.PermissionDenied(string(DataExport), "no active organisation membership")
 	}
+	audit.SetPrincipal(r.Context(), audit.Principal{OrganisationID: org.OrganisationID, ActorID: s.User.ID})
 	decision, err := LoadMFAEnforcement(r.Context(), res.DB, s.User.ID, org.OrganisationID, org.Role)
 	if err != nil {
 		return Actor{}, err

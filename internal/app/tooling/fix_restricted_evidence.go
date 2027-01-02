@@ -2,13 +2,13 @@ package tooling
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 )
@@ -286,21 +286,22 @@ func fixRestrictedEvidence(
 				sample = matched[:50]
 				truncated = true
 			}
-			meta, err := json.Marshal(map[string]any{
-				"from":                "restricted",
-				"to":                  "internal",
-				"count":               len(matched),
-				"includeNullUploader": includeNullUploader,
-				"reason":              "pre_round_6_default_restricted_recovery",
-				"evidenceIds":         sample,
-				"truncated":           truncated,
+			auditLogger := &audit.Logger{DB: database, SIEMWebhookURL: strings.TrimSpace(os.Getenv("SIEM_WEBHOOK_URL")), Production: os.Getenv("NODE_ENV") == "production"}
+			return auditLogger.Record(ctx, audit.RequestMeta{}, audit.Event{
+				OrganisationID: org.id,
+				Action:         "evidence.bulk_reclassified",
+				TargetType:     "organisation",
+				TargetID:       org.id,
+				Metadata: map[string]any{
+					"from":                "restricted",
+					"to":                  "internal",
+					"count":               len(matched),
+					"includeNullUploader": includeNullUploader,
+					"reason":              "pre_round_6_default_restricted_recovery",
+					"evidenceIds":         sample,
+					"truncated":           truncated,
+				},
 			})
-			if err != nil {
-				return err
-			}
-			_, err = q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1, null, 'evidence.bulk_reclassified', 'organisation', $2, $3::jsonb)`, org.id, org.id, string(meta))
-			return err
 		})
 		if err != nil {
 			return summaries, err

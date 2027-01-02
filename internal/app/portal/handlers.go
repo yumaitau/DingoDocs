@@ -64,6 +64,8 @@ func (h *handlers) requireClientActor(w http.ResponseWriter, r *http.Request) (a
 		return a, err
 	}
 	if !a.IsClient() {
+		// Answered with 422, which the refusal middleware does not record.
+		authz.RecordInBandRefusal(h.svc.auditLogger(), r, a, apperr.PermissionDenied(string(authz.DataExport), "the client portal is only available to client accounts"))
 		return a, apperr.Domain("Client portal access is required")
 	}
 	return a, nil
@@ -1081,8 +1083,22 @@ func (h *handlers) exportFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	var portal *EngagementData
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		portal, err = h.svc.GetEngagement(ctx, actorOf(a), engagementID)
-		return err
+		var loadErr error
+		portal, loadErr = h.svc.GetEngagement(ctx, actorOf(a), engagementID)
+		if loadErr != nil {
+			return loadErr
+		}
+		return h.svc.auditLogger().Record(ctx, audit.MetaFrom(r), audit.Event{
+			OrganisationID: a.OrganisationID,
+			ActorID:        a.UserID,
+			Action:         "portal.findings.exported",
+			TargetType:     "engagement",
+			TargetID:       engagementID,
+			Metadata: map[string]any{
+				"format":       format,
+				"findingCount": len(portal.Findings),
+			},
+		})
 	})
 	if isPortalNotFound(err) {
 		writePortalNotFound(w, "Engagement was not found")
@@ -1221,6 +1237,24 @@ func (h *handlers) exportReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	if err := h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		return h.svc.auditLogger().Record(ctx, audit.MetaFrom(r), audit.Event{
+			OrganisationID: a.OrganisationID,
+			ActorID:        a.UserID,
+			Action:         "portal.report.downloaded",
+			TargetType:     "report",
+			TargetID:       report.ReportID,
+			Metadata: map[string]any{
+				"reportVersionId": report.VersionID,
+				"version":         report.Version,
+				"engagementId":    report.EngagementID,
+				"format":          format,
+			},
+		})
+	}); err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	sum := sha256.Sum256(body)
 	h.exportHeaders(w, reportMediaTypes[format], SafeName(report.Title)+"-v"+itoa(report.Version)+"."+format)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -1250,6 +1284,24 @@ func (h *handlers) previewReport(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := h.render(r, a, report, "html")
 	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if err := h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		return h.svc.auditLogger().Record(ctx, audit.MetaFrom(r), audit.Event{
+			OrganisationID: a.OrganisationID,
+			ActorID:        a.UserID,
+			Action:         "portal.report.previewed",
+			TargetType:     "report",
+			TargetID:       report.ReportID,
+			Metadata: map[string]any{
+				"reportVersionId": report.VersionID,
+				"version":         report.Version,
+				"engagementId":    report.EngagementID,
+				"format":          "html",
+			},
+		})
+	}); err != nil {
 		writeErr(w, r, err)
 		return
 	}

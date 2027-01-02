@@ -792,8 +792,17 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 		}
 		resp, body = c.do("GET", "/api/exports/audit?format=csv&action=user.time_zone.updated", nil)
 		if resp.StatusCode != 200 || resp.Header.Get("Content-Disposition") != `attachment; filename="audit-events.csv"` ||
-			!strings.HasPrefix(string(body), "action,targetType,targetId,actorId,createdAt,requestId\r\nuser.time_zone.updated,user,"+owner) {
-			t.Fatal(resp.StatusCode, string(body))
+			resp.Header.Get("X-Audit-Export-Truncated") != "false" ||
+			resp.Header.Get("X-Audit-Export-Limit") != "10000" ||
+			resp.Header.Get("X-Audit-Export-Row-Count") != "1" ||
+			resp.Header.Get("X-Audit-Export-Total-Count") != "1" ||
+			!strings.HasPrefix(string(body), auditCSVHeader+"\r\nuser.time_zone.updated,user,"+owner) {
+			t.Fatal(resp.StatusCode, resp.Header, string(body))
+		}
+		// Audit export itself is audited after loading rows.
+		var exportAuditCount int
+		if err := f.pool.QueryRow(context.Background(), `select count(*) from audit_events where organisation_id = $1 and action = 'audit.exported' and actor_id = $2`, org, owner).Scan(&exportAuditCount); err != nil || exportAuditCount != 1 {
+			t.Fatalf("audit.exported count = %d, err = %v", exportAuditCount, err)
 		}
 		resp, body = c.do("GET", "/api/app/platform/audit?q=time_zone", nil)
 		if resp.StatusCode != 200 || !strings.Contains(string(body), `"action":"user.time_zone.updated"`) || !strings.Contains(string(body), `"actorName":`) {

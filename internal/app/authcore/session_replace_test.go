@@ -142,4 +142,38 @@ values ($1, $2, $3, $3, $4) returning id`, targetID, origTok, origExp, adminID).
 	if newAbsExp.After(origExp.Add(time.Second)) {
 		t.Fatalf("rotateSession extended absolute_expires_at: orig=%v new=%v", origExp, newAbsExp)
 	}
+
+	// currentSession must propagate Principal and Impersonation into audit context on any endpoint.
+	reqCtx := audit.EnsureContext(ctx)
+	sessReq := httptest.NewRequest("POST", "/api/auth/change-password", nil).WithContext(reqCtx)
+	sessReq.AddCookie(&http.Cookie{Name: eng.names.SessionToken, Value: session.SignCookieValue(newTok, cfg.AuthSecret)})
+	sessRC := &rc{e: eng, r: sessReq, ctx: reqCtx, path: "/change-password", headers: http.Header{}}
+	if s, err := sessRC.currentSession(); err != nil || s == nil {
+		t.Fatalf("currentSession: s=%v err=%v", s, err)
+	}
+	if p := audit.PrincipalFrom(reqCtx); p.ActorID != targetID {
+		t.Fatalf("currentSession did not set audit principal: got %+v, want ActorID=%s", p, targetID)
+	}
+	if imp, ok := audit.ImpersonationFrom(reqCtx); !ok || imp.ImpersonatedBy != adminID || imp.ImpersonatedUserID != targetID {
+		t.Fatalf("currentSession did not set audit impersonation: got (%+v, %v)", imp, ok)
+	}
+}
+
+type unwrapOnlyWriter struct {
+	http.ResponseWriter
+}
+
+func (u *unwrapOnlyWriter) Unwrap() http.ResponseWriter { return u.ResponseWriter }
+
+func TestRunAfterResponseFlushesThroughUnwrap(t *testing.T) {
+	rec := httptest.NewRecorder()
+	wrapped := &unwrapOnlyWriter{ResponseWriter: rec}
+	called := false
+	runAfterResponse(wrapped, []func(){func() { called = true }})
+	if !called {
+		t.Fatal("after callback was not executed")
+	}
+	if !rec.Flushed {
+		t.Fatal("runAfterResponse did not flush through Unwrap() via http.NewResponseController")
+	}
 }

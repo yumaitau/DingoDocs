@@ -38,6 +38,8 @@ func TestComposeFilesPassEveryDocumentedSetting(t *testing.T) {
 	elsewhere := map[string]string{
 		"TEST_DATABASE_URL":          "tests only",
 		"DINGODOCS_MIGRATE_ON_SERVE": "both files have a migrate service",
+		"MIGRATION_DATABASE_URL":     "migrate service only",
+		"DINGODOCS_DATABASE_URL":     "becomes DATABASE_URL in the container",
 		"DINGODOCS_URL":              "command line and agents",
 		"DINGODOCS_API_URL":          "command line and agents",
 		"DINGODOCS_API_KEY":          "command line and agents",
@@ -64,6 +66,11 @@ func TestComposeFilesPassEveryDocumentedSetting(t *testing.T) {
 			if elsewhere[setting] == "" && except[setting] == "" && passed[setting] == "" {
 				t.Errorf("%s ignores %s", path, setting)
 			}
+		}
+		// An installation that has not separated its database roles keeps the
+		// connection it has.
+		if !strings.HasPrefix(passed["DATABASE_URL"], "${DINGODOCS_DATABASE_URL:-postgres://dingodocs:${POSTGRES_PASSWORD:") {
+			t.Errorf("%s: DATABASE_URL is %q", path, passed["DATABASE_URL"])
 		}
 		// Storage and database traffic must never go to the proxy.
 		if !strings.HasPrefix(passed["NO_PROXY"], "minio,postgres,") {

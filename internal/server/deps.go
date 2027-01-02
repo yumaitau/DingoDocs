@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/audit"
@@ -28,7 +29,7 @@ func NewDeps(_ context.Context, cfg *config.Config, database *db.DB) *app.Deps {
 		Sessions: sessions,
 		Checker:  checker,
 		Auth:     &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
-		Audit:    &audit.Logger{DB: database, SIEMWebhookURL: cfg.Get("SIEM_WEBHOOK_URL")},
+		Audit:    &audit.Logger{DB: database, SIEMWebhookURL: strings.TrimSpace(cfg.Get("SIEM_WEBHOOK_URL")), Production: cfg.Production},
 		Events:   events.Noop{},
 		Email:    email.Noop{},
 		Services: &app.Services{},

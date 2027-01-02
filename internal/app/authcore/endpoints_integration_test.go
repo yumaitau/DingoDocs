@@ -1404,3 +1404,14 @@ values ($1, $2, now() + interval '1 hour', $3) returning id::text`, ownerA, "imp
 		t.Fatalf("expected %s=%s Set-Cookie on accept invitation, got %v", authz.ActiveOrganisationCookie, org, acc.header.Values("Set-Cookie"))
 	}
 }
+
+// An odd User-Agent neither keeps anybody from signing in nor from the log.
+func TestSignInWithOddUserAgent(t *testing.T) {
+	h := newHarness(t, nil)
+	mail := unique("oddagent")
+	id := h.createUser(mail, pw, true, false)
+	r := h.client().do("POST", "/api/auth/sign-in/email", map[string]any{"email": mail, "password": pw}, map[string]string{"User-Agent": "Browser/\xff", "X-Forwarded-For": "198.51.100.77"})
+	if r.status != 200 || h.sessionCount(id) != 1 {
+		t.Fatal(r.status, r.raw)
+	}
+}

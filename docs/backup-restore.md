@@ -62,6 +62,8 @@ CREATE ROLE dingodocs_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATE
 GRANT dingodocs_tenant TO dingodocs_app;
 ```
 
+This sets up one account for everything. If the original server used [separate roles](deployment.md#separate-the-roles), create the database, run `deploy/postgres/separate-roles.sql` and set both passwords instead. Restore the dump as the superuser, with its connection instead of `$DATABASE_URL` in step 3. Then run the file again: it gives the restored tables to the right account. Migrate as `dingodocs_migrator`.
+
 3. Verify backup checksums, then restore PostgreSQL and the matching storage archive:
 
 ```bash

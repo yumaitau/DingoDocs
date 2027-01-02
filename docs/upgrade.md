@@ -1,5 +1,16 @@
 # Upgrade and rollback runbook
 
+## Unified audit pipeline, durable SIEM queue, audit table hardening and service-key attribution (migration 0026)
+
+Migration `0026_audit_siem_and_hardening` creates the `siem_deliveries` table and partial indexes, adds a `BEFORE TRUNCATE` trigger (`audit_events_no_truncate`) to `audit_events`, revokes `UPDATE`, `DELETE`, and `TRUNCATE` on `audit_events` from `PUBLIC` and `dingodocs_tenant`, revokes all privileges on `siem_deliveries` from `PUBLIC` and `SELECT`/`UPDATE`/`DELETE`/`TRUNCATE` from `dingodocs_tenant`, and grants `SELECT, INSERT` on `audit_events` and `INSERT` only on `siem_deliveries` to `dingodocs_tenant`.
+
+- **SIEM forwarding (`SIEM_WEBHOOK_URL`):** Every audit event across all domains now queues transactionally into `siem_deliveries` and is delivered by a durable background worker (honouring `JOB_RUNTIME=disabled`) with retries for more than 7 days. `/api/ready` (`siem` field) and **Audit Log** show the state, and `dingodocs siem-resend` queues events again that were given up. Production deployments require `https://` for `SIEM_WEBHOOK_URL` and now permit operator-configured internal/private endpoints (such as `https://siem.corp.internal/ingest`). Verify `SIEM_WEBHOOK_URL` uses `https://` before starting production instances.
+- **Audit CSV exports:** `GET /api/exports/audit?format=csv` now records an `audit.exported` event, sends `X-Audit-Export-Truncated`, `X-Audit-Export-Limit`, `X-Audit-Export-Row-Count`, and `X-Audit-Export-Total-Count` response headers, expands columns after the original six (`action,targetType,targetId,actorId,createdAt,requestId`) with `actorName,actorEmail,ipAddress,apiKeyId,apiKeyKind,serviceAccountName,details`, and appends a final `audit.export.truncated` marker row when matching events exceed 10,000. Update any CSV parser that expects strictly six columns.
+- **Non-owner runtime database role (`MIGRATION_DATABASE_URL`):** `dingodocs migrate` (and `DINGODOCS_MIGRATE_ON_SERVE=true`) now checks `MIGRATION_DATABASE_URL` before falling back to `DATABASE_URL`. Production startups emit a non-fatal `db.audit_table_owner_warning` when `DATABASE_URL` connects as a superuser or owner of `audit_events`. An installation that connects as a superuser or as the owner needs no change and starts as before. To separate the roles, follow [Separate the roles](deployment.md#separate-the-roles) in a maintenance window. Creating the roles is not enough on an existing database: its tables have to be handed over to `dingodocs_migrator` before this role can migrate. The file `deploy/postgres/separate-roles.sql` does that, and [Go back](deployment.md#go-back) describes the way back. If `dingodocs serve` already uses a role of its own that does not own the tables, take the same steps, so that the role gets its rights on the new table `siem_deliveries`.
+- **Compose files:** both bundled files still connect as the superuser of the bundled PostgreSQL. The new setting `DINGODOCS_DATABASE_URL` gives the application another role. Without it, the new files connect exactly as the previous ones.
+- **Service-key attribution:** Actions authenticated with `dd_svc_` service keys now record `apiKeyId`, `apiKeyKind`, `apiKeyPrefix`, `serviceAccountId`, and `serviceAccountName` alongside the creator's `actor_id`, and are searchable and displayed in **Audit Log** and engagement **Audit History**.
+- **Rollback:** Migration `0026` is additive and backward-compatible with older binaries. Stopping the new binary and starting the previous binary on the same database leaves `audit_events` readable and writable (the older binary ignores `siem_deliveries`, and existing rows remain intact for the next upgrade).
+
 ## Platform administration auditing, session revocation and organisation creation (no migration)
 
 No database migration and no new environment variables are required.
@@ -91,7 +102,7 @@ DATABASE_URL="$DATABASE_URL" dingodocs migrate status
 
 Database migrations are forward-only; DingoDocs does not run down-migrations against production data.
 
-- **When the new release added only backward-compatible columns, tables or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, `0020_report_template_switch_undo`, `0021_report_review_baseline`, `0022_report_render_fencing`, and `0024_operation_log_record`) and no irreversible data transformation occurred:
+- **When the new release added only backward-compatible columns, tables or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, `0020_report_template_switch_undo`, `0021_report_review_baseline`, `0022_report_render_fencing`, `0024_operation_log_record`, and `0026_audit_siem_and_hardening`) and no irreversible data transformation occurred:
   1. Stop the new application instances.
   2. Before redeploying an older binary that does not maintain transient review/render columns, clear the columns added by any applied migrations (after rehearsing on a restored copy):
      - If `0021_report_review_baseline` was applied: `UPDATE report_versions SET review_baseline = NULL WHERE review_baseline IS NOT NULL;`

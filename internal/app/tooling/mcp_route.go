@@ -2,6 +2,7 @@ package tooling
 
 import (
 	"bytes"
+	"context"
 	"net"
 	"net/http"
 	"unicode/utf8"
@@ -10,7 +11,9 @@ import (
 	"dingodocs/internal/app/tooling/jsonv"
 	"dingodocs/internal/app/tooling/mcp"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
 )
 
@@ -93,13 +96,27 @@ func loopbackAPI(port string) apiFactory {
 type mcpHandler struct {
 	authenticate func(r *http.Request) (authz.Actor, error)
 	api          apiFactory
+	audit        *audit.Logger
+	db           *db.DB
 }
 
 func newMCPHandler(d *app.Deps) *mcpHandler {
 	return &mcpHandler{
 		authenticate: d.Auth.RequireBearer,
 		api:          loopbackAPI(d.Config.Port),
+		audit:        d.Audit,
+		db:           d.DB,
 	}
+}
+
+func (h *mcpHandler) auditLogger() *audit.Logger {
+	if h.audit != nil {
+		return h.audit
+	}
+	if h.db != nil {
+		return &audit.Logger{DB: h.db}
+	}
+	return nil
 }
 
 func (h *mcpHandler) post(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +151,22 @@ func (h *mcpHandler) post(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, apperr.InvalidJSON())
 		return
 	}
-	response, err := mcp.Handle(r.Context(), payload, api, mcp.Principal{Scopes: principal.Scopes}, mcp.Options{AllowFilePath: false})
+	response, err := mcp.Handle(r.Context(), payload, api, mcp.Principal{Scopes: principal.Scopes}, mcp.Options{
+		AllowFilePath: false,
+		OnRefusal: func(_ context.Context, toolName, reason string) {
+			audit.RecordInBandRefusal(
+				h.auditLogger(),
+				r,
+				principal.OrganisationID,
+				principal.UserID,
+				principal.ServiceAccountID,
+				"mcp_tool",
+				toolName,
+				http.StatusForbidden,
+				map[string]any{"tool": toolName, "reason": reason},
+			)
+		},
+	})
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

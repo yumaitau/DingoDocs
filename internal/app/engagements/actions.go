@@ -15,7 +15,6 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
-	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
@@ -389,22 +388,52 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 
 // Contact grants belong to the account that received them. The caller holds
 // the contact row lock and has not changed its linked account yet.
-func revokeContactAccess(ctx context.Context, q db.Querier, actor authz.Actor, contactID string) error {
-	actorID := actor.UserID
-	impJSON := []byte("{}")
-	if impMeta := audit.ApplyImpersonation(ctx, &actorID, nil); impMeta != nil {
-		impJSON, _ = json.Marshal(impMeta)
-	}
-	_, err := q.Exec(ctx, `with revoked as (
+func (h *handlers) revokeContactAccess(ctx context.Context, q db.Querier, actor authz.Actor, contactID string) error {
+	rows, err := q.Query(ctx, `with revoked as (
   delete from engagement_contacts where organisation_id = $1 and contact_id = $2
   returning engagement_id, contact_id, access_level
 )
-insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-select cc.organisation_id, $3, 'portal.access_revoked', 'engagement', r.engagement_id::text,
-       jsonb_build_object('contactId', cc.id, 'portalUserId', cc.user_id, 'accessLevel', r.access_level) || $4::jsonb
+select r.engagement_id::text, cc.id::text, cc.user_id::text, r.access_level
 from revoked r join client_contacts cc on cc.id = r.contact_id and cc.organisation_id = $1`,
-		actor.OrganisationID, contactID, actorID, impJSON)
-	return err
+		actor.OrganisationID, contactID)
+	if err != nil {
+		return err
+	}
+	type revokedContact struct {
+		engagementID string
+		contactID    string
+		portalUserID *string
+		accessLevel  string
+	}
+	var revoked []revokedContact
+	for rows.Next() {
+		var r revokedContact
+		if err := rows.Scan(&r.engagementID, &r.contactID, &r.portalUserID, &r.accessLevel); err != nil {
+			rows.Close()
+			return err
+		}
+		revoked = append(revoked, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, r := range revoked {
+		meta := map[string]any{
+			"contactId":   r.contactID,
+			"accessLevel": r.accessLevel,
+		}
+		if r.portalUserID != nil {
+			meta["portalUserId"] = *r.portalUserID
+		} else {
+			meta["portalUserId"] = nil
+		}
+		if err := h.s.record(ctx, auditEvent(actor, "portal.access_revoked", "engagement", r.engagementID, meta)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
@@ -461,7 +490,7 @@ func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			if err := revokeContactAccess(ctx, q, actor, *contactID); err != nil {
+			if err := h.revokeContactAccess(ctx, q, actor, *contactID); err != nil {
 				return err
 			}
 			if _, err := q.Exec(ctx, `update client_contacts set user_id = $1 where id = $2 and organisation_id = $3 and deleted_at is null`,
@@ -517,7 +546,7 @@ func (h *handlers) deleteClientContact(w http.ResponseWriter, r *http.Request) {
 			} else if err != nil {
 				return err
 			}
-			if err := revokeContactAccess(ctx, q, actor, *contactID); err != nil {
+			if err := h.revokeContactAccess(ctx, q, actor, *contactID); err != nil {
 				return err
 			}
 			if _, err := q.Exec(ctx, `update client_contacts set deleted_at = now(), user_id = null where id = $1 and organisation_id = $2 and deleted_at is null`,

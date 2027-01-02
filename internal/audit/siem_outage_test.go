@@ -1,0 +1,246 @@
+package audit
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// siemReceiver answers with status until it is 0, then accepts and counts
+// every event by its ID. down refuses the connection instead.
+type siemReceiver struct {
+	status   int
+	down     bool
+	accepted map[string]int
+	tries    int
+}
+
+func (r *siemReceiver) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.tries++
+	if r.down {
+		return nil, &http.ProtocolError{ErrorString: "connection refused"}
+	}
+	rec := httptest.NewRecorder()
+	if r.status != 0 {
+		rec.WriteHeader(r.status)
+		return rec.Result(), nil
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		return nil, err
+	}
+	r.accepted[body.ID]++
+	rec.WriteHeader(http.StatusAccepted)
+	return rec.Result(), nil
+}
+
+// outage is a logger with a clock of its own, in 2020, so that it never claims
+// the deliveries of other tests, and with three waiting events.
+type outage struct {
+	t        *testing.T
+	logger   *Logger
+	receiver *siemReceiver
+	org      string
+	now      time.Time
+}
+
+func newOutage(t *testing.T) *outage {
+	t.Helper()
+	database := openTestDB(t)
+	o := &outage{t: t, org: seedTestOrg(t, database), receiver: &siemReceiver{accepted: map[string]int{}}, now: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)}
+	o.logger = &Logger{DB: database, SIEMWebhookURL: "http://127.0.0.1:9/ingest", SIEMClient: &http.Client{Transport: o.receiver}, Now: func() time.Time { return o.now }}
+	for range 3 {
+		if err := o.logger.Record(context.Background(), RequestMeta{}, Event{OrganisationID: o.org, Action: "siem.outage.test", TargetType: "organisation", TargetID: o.org}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.makeDue()
+	return o
+}
+
+func (o *outage) makeDue() {
+	o.t.Helper()
+	if _, err := o.logger.DB.Pool.Exec(context.Background(), `update siem_deliveries set available_at = $2 where organisation_id = $1 and status = 'queued'`, o.org, o.now); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
+func (o *outage) count(status string) int {
+	o.t.Helper()
+	var n int
+	if err := o.logger.DB.Pool.QueryRow(context.Background(), `select count(*) from siem_deliveries where organisation_id = $1 and status = $2`, o.org, status).Scan(&n); err != nil {
+		o.t.Fatal(err)
+	}
+	return n
+}
+
+// runUntil delivers what is due and moves the clock to the next attempt, until
+// the given moment or until nothing waits any more.
+func (o *outage) runUntil(end time.Time) {
+	o.t.Helper()
+	for {
+		if _, err := o.logger.ProcessSIEMOnce(context.Background(), 10); err != nil {
+			o.t.Fatal(err)
+		}
+		var next *time.Time
+		if err := o.logger.DB.Pool.QueryRow(context.Background(), `select min(available_at) from siem_deliveries where organisation_id = $1 and status in ('queued', 'retrying')`, o.org).Scan(&next); err != nil {
+			o.t.Fatal(err)
+		}
+		if next == nil {
+			return
+		}
+		if next.After(end) {
+			o.now = end
+			return
+		}
+		if next.After(o.now) {
+			o.now = *next
+		}
+	}
+}
+
+func (o *outage) wantEachOnce() {
+	o.t.Helper()
+	if len(o.receiver.accepted) != 3 || o.count("delivered") != 3 {
+		o.t.Fatalf("%d of 3 events arrived, %d delivered", len(o.receiver.accepted), o.count("delivered"))
+	}
+	for id, n := range o.receiver.accepted {
+		if n != 1 {
+			o.t.Errorf("event %s arrived %d times", id, n)
+		}
+	}
+}
+
+func TestSIEMOutageLosesNothing(t *testing.T) {
+	for name, fail := range map[string]func(*siemReceiver){
+		"cannot be reached":   func(r *siemReceiver) { r.down = true },
+		"server error":        func(r *siemReceiver) { r.status = 503 },
+		"too many requests":   func(r *siemReceiver) { r.status = 429 },
+		"credentials expired": func(r *siemReceiver) { r.status = 401 },
+		"wrong address":       func(r *siemReceiver) { r.status = 404 },
+	} {
+		for _, length := range []time.Duration{24 * time.Hour, 7 * 24 * time.Hour} {
+			t.Run(name+" for "+length.String(), func(t *testing.T) {
+				o := newOutage(t)
+				fail(o.receiver)
+				o.runUntil(o.now.Add(length))
+				if given := o.count("dead_letter"); given != 0 {
+					t.Fatalf("%d events were given up during the outage", given)
+				}
+				o.receiver.down, o.receiver.status = false, 0
+				back := o.now
+				o.runUntil(o.now.Add(2 * time.Hour))
+				o.wantEachOnce()
+				if waited := o.now.Sub(back); waited > siemMaxBackoff {
+					t.Errorf("the events arrived %v after the receiver was back", waited)
+				}
+			})
+		}
+	}
+}
+
+func TestSIEMGivenUpEventsCanBeSentAgain(t *testing.T) {
+	o := newOutage(t)
+	other := seedTestOrg(t, o.logger.DB)
+	ctx := context.Background()
+
+	// An event the receiver refuses for its content is set aside after ten
+	// attempts and does not go on for a week.
+	o.receiver.status = http.StatusBadRequest
+	o.runUntil(o.now.Add(24 * time.Hour))
+	if o.count("dead_letter") != 3 || o.receiver.tries != 3*siemRejectedAttempts {
+		t.Fatalf("given up %d after %d tries", o.count("dead_letter"), o.receiver.tries)
+	}
+
+	resend := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := RunResendSIEM(ctx, o.logger, args, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := resend("--organisation", o.org, "--dry-run"); !strings.HasPrefix(got, "3 given-up") || o.count("dead_letter") != 3 {
+		t.Fatalf("dry run: %q, %d given up", got, o.count("dead_letter"))
+	}
+	if got := resend("--organisation", other); !strings.HasPrefix(got, "0 ") || o.count("dead_letter") != 3 {
+		t.Fatalf("another organisation: %q", got)
+	}
+	if got := resend("--organisation", strings.ToUpper(o.org)); !strings.HasPrefix(got, "3 event(s) queued") {
+		t.Fatalf("resend: %q", got)
+	}
+	var events int
+	if err := o.logger.DB.Pool.QueryRow(ctx, `select (metadata->>'events')::int from audit_events where organisation_id = $1 and action = 'siem.events_resent'`, o.org).Scan(&events); err != nil || events != 3 {
+		t.Fatalf("audit entry: %d %v", events, err)
+	}
+	// The audit entry itself is the fourth event.
+	if _, err := o.logger.DB.Pool.Exec(ctx, `delete from siem_deliveries where organisation_id = $1 and payload->>'action' = 'siem.events_resent'`, o.org); err != nil {
+		t.Fatal(err)
+	}
+	o.receiver.status = 0
+	o.makeDue()
+	o.runUntil(o.now.Add(time.Hour))
+	o.wantEachOnce()
+	// Delivered events are never sent again.
+	if got := resend("--organisation", o.org); !strings.HasPrefix(got, "0 ") {
+		t.Fatalf("resend after delivery: %q", got)
+	}
+}
+
+func TestResendSIEMArguments(t *testing.T) {
+	for _, args := range [][]string{{"--organisation", "all"}, {"--organisation", ""}, {"everything"}, {"--force"}} {
+		if err := RunResendSIEM(context.Background(), nil, args, &bytes.Buffer{}); err == nil {
+			t.Errorf("%q was accepted", args)
+		}
+	}
+}
+
+// Whatever a client sends, the entry is written.
+func TestRecordStoresTextPostgreSQLWouldRefuse(t *testing.T) {
+	database := openTestDB(t)
+	org := seedTestOrg(t, database)
+	ctx := context.Background()
+	logger := &Logger{DB: database, SIEMWebhookURL: "http://127.0.0.1:9/ingest"}
+	type named string
+	for name, bad := range map[string]string{"invalid UTF-8": "a\xffb", "NUL": "a\x00b"} {
+		t.Run(name, func(t *testing.T) {
+			id := uuid.NewString()
+			err := logger.Record(ctx, RequestMeta{IPAddress: bad, UserAgent: bad, RequestID: bad}, Event{
+				OrganisationID: org, Action: "text.test", TargetType: bad, TargetID: id + bad,
+				Metadata: map[string]any{
+					"text": bad, bad: 1, "list": []string{bad}, "map": map[string]string{"x": bad}, "named": named(bad),
+					"deep": []any{map[string]any{"y": bad}}, "struct": struct{ Title string }{bad},
+				},
+				PreviousValues: map[string]any{"title": bad}, NewValues: map[string]any{"title": bad},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row string
+			if err := database.Pool.QueryRow(ctx, `select row_to_json(a)::text from audit_events a where target_id like $1 || '%'`, id).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			// 5 columns, 7 in the metadata, the old and the new title.
+			if n := strings.Count(row, "a\uFFFDb"); n != 14 {
+				t.Errorf("%d of 14 texts were kept: %s", n, row)
+			}
+		})
+	}
+	long := strings.Repeat("é", 50_000)
+	if err := logger.Record(ctx, RequestMeta{UserAgent: long}, Event{OrganisationID: org, Action: "long.test", TargetType: "t", TargetID: long, Metadata: map[string]any{"text": long}}); err != nil {
+		t.Fatal(err)
+	}
+	var target, text int
+	if err := database.Pool.QueryRow(ctx, `select length(target_id), length(metadata->>'text') from audit_events where organisation_id = $1 and action = 'long.test'`, org).Scan(&target, &text); err != nil || target != maxColumnText || text != maxMetadataText {
+		t.Errorf("lengths %d and %d, %v", target, text, err)
+	}
+}

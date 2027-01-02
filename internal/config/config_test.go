@@ -181,3 +181,60 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 		t.Fatalf("expected empty origin for schemeless URL, got %q", noScheme.AuthOrigin())
 	}
 }
+
+func TestValidateForServeSIEMWebhookURL(t *testing.T) {
+	baseProd := map[string]string{
+		"NODE_ENV":                   "production",
+		"DATABASE_URL":               "postgres://dingodocs_app:strong-secret@db.internal:5432/dingodocs?sslmode=require",
+		"BETTER_AUTH_SECRET":         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"INTEGRATION_ENCRYPTION_KEY": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	}
+	with := func(extra map[string]string) *Config {
+		m := map[string]string{}
+		for k, v := range baseProd {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		c, err := FromEnv(env(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// Production permits internal/private HTTPS SIEM URLs.
+	for _, valid := range []string{
+		"https://siem.corp.internal/ingest",
+		"https://10.0.0.25:8443/events",
+		"https://127.0.0.1:8443/ingest",
+	} {
+		if err := with(map[string]string{"SIEM_WEBHOOK_URL": valid}).ValidateForServe(); err != nil {
+			t.Errorf("production should accept SIEM_WEBHOOK_URL=%q: %v", valid, err)
+		}
+	}
+	// Production rejects plain HTTP, non-HTTP schemes, and embedded credentials.
+	for _, bad := range []string{
+		"http://siem.corp.internal/ingest",
+		"http://127.0.0.1:9000/ingest",
+		"ftp://siem.corp.internal/ingest",
+		"https://user:pass@siem.corp.internal/ingest",
+	} {
+		if err := with(map[string]string{"SIEM_WEBHOOK_URL": bad}).ValidateForServe(); err == nil {
+			t.Errorf("production must reject SIEM_WEBHOOK_URL=%q", bad)
+		}
+	}
+	// Development allows loopback/private HTTP SIEM URLs.
+	devCfg, err := FromEnv(env(map[string]string{
+		"NODE_ENV":         "development",
+		"DATABASE_URL":     "postgres://postgres@127.0.0.1:5432/dingodocs",
+		"SIEM_WEBHOOK_URL": "http://127.0.0.1:9000/ingest",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devCfg.ValidateForServe(); err != nil {
+		t.Fatalf("dev should accept HTTP SIEM_WEBHOOK_URL: %v", err)
+	}
+}

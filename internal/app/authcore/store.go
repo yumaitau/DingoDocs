@@ -296,7 +296,7 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 	ip, ua := "", ""
 	if r != nil {
 		ip = rateLimitIPOrEmpty(r, e)
-		ua = r.Header.Get("User-Agent")
+		ua = httpx.UserAgent(r)
 	}
 	s := sessionRow{UserID: userID, Token: session.GenerateID(32), CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(session.ExpiresIn)}
 	if o.dontRemember {
@@ -530,6 +530,9 @@ func (e *Engine) auditAuthentication(ctx context.Context, r *http.Request, actio
 	if identifier != "" {
 		ev.TargetID = sha256Hex(identifier)[:24]
 	}
-	meta := audit.RequestMeta{IPAddress: httpx.ClientIP(r), UserAgent: r.Header.Get("User-Agent"), RequestID: httpx.IncomingRequestID(r)}
+	if status >= 400 {
+		audit.MarkRefusalAudited(ctx)
+	}
+	meta := audit.RequestMeta{IPAddress: httpx.ClientIP(r), UserAgent: httpx.UserAgent(r), RequestID: httpx.IncomingRequestID(r)}
 	_ = e.d.Audit.RecordAuthentication(ctx, meta, userID, ev)
 }

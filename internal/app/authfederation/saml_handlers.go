@@ -15,6 +15,7 @@ import (
 
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/httpx"
 	"dingodocs/internal/logx"
 )
 
@@ -150,7 +151,7 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, SSOFailedError)
 		return
 	}
-	meta := SAMLRequestMeta{IPAddress: clientIP(r, h.nodeEnv), UserAgent: r.UserAgent(), RequestID: r.Header.Get("X-Request-Id")}
+	meta := SAMLRequestMeta{IPAddress: clientIP(r, h.nodeEnv), UserAgent: httpx.UserAgent(r), RequestID: httpx.IncomingRequestID(r)}
 	rejectWith := func(reason, userID, code string) {
 		if err := h.saml.AuditSAML(ctx, org.ID, "sso.saml.rejected", userID, meta, map[string]any{"reason": reason}); err != nil {
 			h.internalError(w, r, err)

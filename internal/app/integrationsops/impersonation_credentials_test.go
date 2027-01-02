@@ -154,6 +154,20 @@ values ($1, $2, now() + interval '1 hour', now() + interval '1 hour', $3)`, f.ow
 		t.Fatalf("found %d api_keys created during impersonation, want 0", keys)
 	}
 
+	// HTTP-200 useActionState refusals (create-api-key, create-webhook, rotate-webhook)
+	// must record access.refused with impersonation attribution.
+	var stateRefusals int
+	if err := f.pool.QueryRow(ctx, `select count(*) from audit_events
+where organisation_id = $1 and actor_id = $2 and action = 'access.refused'
+  and metadata->>'impersonatedBy' = $2::text and metadata->>'impersonatedUserId' = $3::text
+  and (metadata->>'status')::int = 403`,
+		f.org, adminID, f.owner).Scan(&stateRefusals); err != nil {
+		t.Fatal(err)
+	}
+	if stateRefusals < 4 {
+		t.Fatalf("integrationsops useActionState impersonation access.refused count = %d, want >= 4", stateRefusals)
+	}
+
 	// Non-regression: normal non-impersonated owner can still create a personal API key.
 	cred, err := f.svc.CreateAPICredential(ctx, f.actor(), CredentialInput{
 		Name:      "Normal PAT",

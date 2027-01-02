@@ -119,6 +119,13 @@ func CurrentOrganisationID(ctx context.Context) string {
 	return ""
 }
 
+// HasTx reports whether ctx currently carries an active database transaction
+// (either a tenant transaction from WithTenant or a system transaction from Tx).
+func HasTx(ctx context.Context) bool {
+	s, ok := ScopeFrom(ctx)
+	return ok && s.Tx != nil
+}
+
 // Q returns the tenant transaction when ctx carries a scope, else the owner
 // pool. Every domain query goes through Q(ctx).
 func (d *DB) Q(ctx context.Context) Querier {
@@ -189,6 +196,33 @@ func (d *DB) checkTenantRole(ctx context.Context) (bool, error) {
 		"reason": reason + "; tenant row-level security is not enforced",
 	})
 	return false, nil
+}
+
+// CheckAuditTablePrivilege reports whether the connecting database role is (or
+// inherits membership in) a PostgreSQL superuser, owns (or inherits ownership
+// of) the audit_events table, or holds UPDATE/DELETE/TRUNCATE privileges on
+// audit_events. Production deployments should connect as a non-owner runtime
+// role (such as dingodocs_app) that holds only SELECT and INSERT on
+// audit_events.
+func (d *DB) CheckAuditTablePrivilege(ctx context.Context) (roleName string, isSuperuser, isAuditOwner, hasMutablePrivilege bool, err error) {
+	err = d.Pool.QueryRow(ctx, `select current_user,
+  exists (
+    select 1 from pg_roles r
+    where r.rolsuper and pg_has_role(current_user, r.oid, 'MEMBER')
+  ),
+  coalesce((
+    select pg_has_role(current_user, c.relowner, 'MEMBER')
+    from pg_class c
+    where c.oid = to_regclass('audit_events')
+  ), false),
+  coalesce((
+    select has_table_privilege(current_user, c.oid, 'UPDATE')
+        or has_table_privilege(current_user, c.oid, 'DELETE')
+        or has_table_privilege(current_user, c.oid, 'TRUNCATE')
+    from pg_class c
+    where c.oid = to_regclass('audit_events')
+  ), false)`).Scan(&roleName, &isSuperuser, &isAuditOwner, &hasMutablePrivilege)
+	return roleName, isSuperuser, isAuditOwner, hasMutablePrivilege, err
 }
 
 // WithTenant mirrors withTenant(). Keep fn short and free of outbound I/O.

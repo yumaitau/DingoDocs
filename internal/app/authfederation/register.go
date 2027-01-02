@@ -95,8 +95,8 @@ func newHandler(d *app.Deps) (*handler, error) {
 		nodeEnv:        cfg.Env,
 		production:     cfg.Production,
 		origins:        &originPolicy{skipAll: cfg.Env == "test"},
-		saml:           &SAMLService{DB: d.DB},
-		scim:           &ScimService{DB: d.DB},
+		saml:           &SAMLService{DB: d.DB, Audit: d.Audit},
+		scim:           &ScimService{DB: d.DB, Audit: d.Audit},
 		providerConfig: providerConfig,
 		providers:      newProviderRegistry(providerConfig, nil),
 	}

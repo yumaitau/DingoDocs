@@ -249,14 +249,30 @@ where id = $1 and organisation_id = $2 and retention_status = 'deletion_pending'
 		auditActorID := actorID
 		metadata := map[string]any{"scheduled": scheduled, "filename": filename, "sizeBytes": size, "retainedMetadata": true}
 		metadata = audit.ApplyImpersonation(ctx, &auditActorID, metadata)
+		resolvedActor := ""
 		if auditActorID != "" {
 			metadata["requestedBy"] = auditActorID
+			if db.IsUUID(auditActorID) {
+				var existing string
+				if err := q.QueryRow(ctx, `select id from users where id = $1::uuid`, auditActorID).Scan(&existing); err == nil {
+					resolvedActor = existing
+				} else if !db.IsNoRows(err) {
+					return err
+				}
+			}
 		}
-		// actorId only when the user still exists (TS subselect).
-		_, err = q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1, (select id from users where id = $2::uuid), 'retention.evidence.destroyed', 'evidence', $3, $4)`,
-			organisationID, nullIfEmpty(auditActorID), evidenceID, rawJSON(metadata))
-		return err
+		recordCtx := ctx
+		if resolvedActor == "" && auditActorID != "" {
+			recordCtx = audit.WithoutImpersonation(ctx)
+		}
+		return h.auditLogger().Record(recordCtx, audit.RequestMeta{}, audit.Event{
+			OrganisationID: organisationID,
+			ActorID:        resolvedActor,
+			Action:         "retention.evidence.destroyed",
+			TargetType:     "evidence",
+			TargetID:       evidenceID,
+			Metadata:       metadata,
+		})
 	})
 	return updated, err
 }

@@ -61,8 +61,9 @@ func (e *ScimRequestError) Error() string { return e.Message }
 // ScimService implements the SCIM functions. Queries go through Q(ctx):
 // the HTTP handlers run them inside RunInOrganisation, as the TS routes did.
 type ScimService struct {
-	DB  *db.DB
-	Now func() time.Time
+	DB    *db.DB
+	Audit *audit.Logger
+	Now   func() time.Time
 }
 
 func (s *ScimService) now() time.Time {
@@ -91,7 +92,7 @@ func (s *ScimService) CreateScimToken(ctx context.Context, organisationID, userI
 		if err := q.QueryRow(ctx, `insert into scim_tokens (organisation_id, token_hash) values ($1, $2) returning id, created_at`, organisationID, HashScimToken(token)).Scan(&id, &createdAt); err != nil {
 			return err
 		}
-		return insertAudit(ctx, q, auditRow{OrganisationID: organisationID, ActorID: userID, Action: "scim.token.created", TargetType: "scim_token", TargetID: id})
+		return insertAudit(ctx, s.Audit, s.DB, auditRow{OrganisationID: organisationID, ActorID: userID, Action: "scim.token.created", TargetType: "scim_token", TargetID: id})
 	})
 	return
 }
@@ -121,6 +122,7 @@ where t.token_hash = $1 and t.revoked_at is null and o.deleted_at is null limit 
 	if subtle.ConstantTimeCompare([]byte(stored), []byte(tokenHash)) != 1 {
 		return ScimOrgContext{}, &ScimAuthError{"Invalid SCIM token"}
 	}
+	audit.SetPrincipal(ctx, audit.Principal{OrganisationID: orgID})
 	return ScimOrgContext{OrganisationID: orgID, SecurityPolicy: parsePolicy(policy)}, nil
 }
 
@@ -311,7 +313,7 @@ func (s *ScimService) auditScim(ctx context.Context, organisationID, action, use
 	for k, v := range metadata {
 		m[k] = v
 	}
-	return insertAudit(ctx, s.DB.Q(ctx), auditRow{OrganisationID: organisationID, Action: action, TargetType: "user", TargetID: userID, Metadata: m})
+	return insertAudit(ctx, s.Audit, s.DB, auditRow{OrganisationID: organisationID, Action: action, TargetType: "user", TargetID: userID, Metadata: m})
 }
 
 func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationID, userID string, active bool) error {
@@ -372,7 +374,7 @@ order by m.id asc for update of m`, organisationID, userID, s.now())
 		if err != nil {
 			return err
 		}
-		if err := audit.RevokeMemberPortalAccess(ctx, q, organisationID, userID, ""); err != nil {
+		if err := audit.RevokeMemberPortalAccess(ctx, loggerOrFallback(s.Audit, s.DB), organisationID, userID, ""); err != nil {
 			return err
 		}
 		keys, err := q.Exec(ctx, `update api_keys set revoked_at = $3 where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, organisationID, userID, at)

@@ -482,7 +482,7 @@ func (h *handlers) preview(w http.ResponseWriter, r *http.Request) {
 		writeV1Error(w, r, err)
 		return
 	}
-	_, ws, err := h.sessionWorkspace(w, r, id)
+	actor, ws, err := h.sessionWorkspace(w, r, id)
 	if err != nil {
 		if IsScopeError(err) {
 			writeBareError(w, http.StatusNotFound, "Report was not found")
@@ -493,6 +493,23 @@ func (h *handlers) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	model, err := parseModel(ws.Current.Content)
 	if err != nil {
+		writeV1Error(w, r, err)
+		return
+	}
+	if err := h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		return h.d.Audit.Record(ctx, audit.MetaFrom(r), audit.Event{
+			OrganisationID: actor.OrganisationID,
+			ActorID:        actor.UserID,
+			Action:         "report.previewed",
+			TargetType:     "report",
+			TargetID:       ws.Report.ID,
+			Metadata: map[string]any{
+				"reportVersionId": ws.Current.ID,
+				"version":         ws.Current.Version,
+				"engagementId":    ws.Report.EngagementID,
+			},
+		})
+	}); err != nil {
 		writeV1Error(w, r, err)
 		return
 	}

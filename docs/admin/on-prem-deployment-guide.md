@@ -194,6 +194,8 @@ systemctl --user restart dingodocs-app.service dingodocs-caddy.service
 | `dingodocs-caddy.container`    | `dingodocs-caddy.service`    | TLS 1.2/1.3 reverse proxy, 110 MiB body limit, 180s timeout, HSTS                          |
 | `dingodocs-ollama.container`   | `dingodocs-ollama.service`   | Optional air-gapped local AI (`OLLAMA_BASE_URL=http://dingodocs-ollama:11434`)             |
 
+The application and the migration share one connection, the secret `dingodocs_database_url`. It signs in as the superuser of the bundled PostgreSQL. To use [separate roles](../deployment.md#postgresql-roles-and-row-level-security), the migration unit first needs a secret of its own for `MIGRATION_DATABASE_URL`. The supplied units do not have one.
+
 ---
 
 ## 4. Path B: VMware Tanzu (TKG / vSphere with Tanzu / TAP)
@@ -221,7 +223,7 @@ kubectl -n dingodocs create secret docker-registry harbor-pull-secret \
 ### 4.2 Step 2: Provision PostgreSQL 16 and Object Storage (S3 or vSphere File RWX)
 
 - **Database (Recommended: VMware Tanzu for Postgres or external HA Patroni PostgreSQL 16):**
-  Provision a TLS-enabled PostgreSQL 16 database `dingodocs` backed by an encrypted vSphere CSI `StorageClass` (`vsphere-block-encrypted`). Run the non-superuser + `dingodocs_tenant` RLS DBA SQL script (identical to Azure Guide Section 6) so tenant RLS is active from day one.
+  Provision a TLS-enabled PostgreSQL 16 database `dingodocs` backed by an encrypted vSphere CSI `StorageClass` (`vsphere-block-encrypted`). Follow [Separate the roles](../deployment.md#separate-the-roles) so that tenant RLS is active and the application owns no tables from day one. Add `MIGRATION_DATABASE_URL` with the connection of `dingodocs_migrator` to the secret in the next step: the chart runs `dingodocs migrate` before every start. The web container receives the same secret but does not use this value.
 - **Object Storage:**
   - _Option 1 (Recommended for HA):_ On-premises S3-compatible store (MinIO operator, Ceph RGW, NetApp StorageGRID, or Dell ECS) with bucket `dingodocs-evidence`, versioning enabled, and TLS signed by your corporate CA.
   - _Option 2 (vSphere File Service RWX):_ Set `env.STORAGE_PROVIDER=local` and `persistence.enabled=true` with `persistence.storageClassName=vsphere-file-rwx` and `accessModes: [ReadWriteMany]` in your values override.
@@ -311,6 +313,8 @@ curl -fsS https://<DINGODOCS_DOMAIN>/api/ready
 ```
 
 PostgreSQL (`5432`) and MinIO (`9000`/`9001`) are kept strictly on the internal Compose network and are never published on host interfaces.
+
+The application connects to the bundled PostgreSQL as its superuser until you separate the roles. Copy `deploy/postgres/separate-roles.sql` beside `compose.yaml` and follow [With the bundled Compose files](../deployment.md#with-the-bundled-compose-files). An existing installation keeps its connection when you replace `compose.yaml`.
 
 Settings from the [configuration reference](../deployment.md#configuration-reference-every-setting) go into `.env` under their own names, including single sign-on, `SIEM_WEBHOOK_URL`, `MALWARE_SCAN_URL` and `JOB_*`. File storage is fixed to the bundled MinIO. Four settings have another name here, because the same variable in the shell that runs `docker compose` would win over `.env`:
 

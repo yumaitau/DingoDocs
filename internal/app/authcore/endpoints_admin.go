@@ -72,6 +72,7 @@ func (e *Engine) adminSession(c *rc, resource, action, code, message string) (*u
 	if s == nil {
 		return nil, statusOnly(401)
 	}
+	audit.SetPrincipal(c.ctx, audit.Principal{ActorID: s.User.ID})
 	if isImpersonatedSession(s) {
 		return nil, errImpersonationNotAllowed("perform platform administrator actions")
 	}

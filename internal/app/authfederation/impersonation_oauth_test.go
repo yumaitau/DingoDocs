@@ -3,6 +3,7 @@ package authfederation
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -105,5 +106,39 @@ values ($1, $2, now() + interval '1 hour', now() + interval '1 hour', $3)`, user
 		t.Fatal("DomainService.AddScimDomain succeeded while impersonating")
 	} else if !strings.Contains(strings.ToLower(err.Error()), "stop impersonating") {
 		t.Fatalf("DomainService.AddScimDomain error = %v, want stop impersonating guidance", err)
+	}
+
+	// requireSession and tokenSession must propagate both Principal and Impersonation into the audit context.
+	oh := &handler{db: e.DB, sessions: e.Deps.Sessions}
+	for _, tc := range []struct {
+		name string
+		call func(http.ResponseWriter, *http.Request) *session.Result
+	}{
+		{"requireSession", oh.requireSession},
+		{"tokenSession", oh.tokenSession},
+	} {
+		req := httptest.NewRequest("GET", "/api/auth/list-accounts", nil).WithContext(audit.EnsureContext(ctx))
+		req.Header.Set("Cookie", impCookie)
+		if res := tc.call(httptest.NewRecorder(), req); res == nil {
+			t.Fatalf("%s returned nil session", tc.name)
+		}
+		if p := audit.PrincipalFrom(req.Context()); p.ActorID != userID {
+			t.Errorf("%s did not set audit principal: got %+v, want ActorID=%s", tc.name, p, userID)
+		}
+		if imp, ok := audit.ImpersonationFrom(req.Context()); !ok || imp.ImpersonatedBy != adminID || imp.ImpersonatedUserID != userID {
+			t.Errorf("%s did not set audit impersonation: got (%+v, %v)", tc.name, imp, ok)
+		}
+	}
+
+	// AuthenticateScimRequest must propagate OrganisationID into audit.Principal.
+	scimTok := "scim_test_principal_token_12345"
+	e.exec(`insert into scim_tokens (organisation_id, token_hash) values ($1, $2)`, orgID, HashScimToken(scimTok))
+	scimReq := httptest.NewRequest("GET", "/api/scim/v2/Users", nil).WithContext(audit.EnsureContext(ctx))
+	scimReq.Header.Set("Authorization", "Bearer "+scimTok)
+	if _, err := scimSvc.AuthenticateScimRequest(scimReq.Context(), scimReq); err != nil {
+		t.Fatalf("AuthenticateScimRequest: %v", err)
+	}
+	if p := audit.PrincipalFrom(scimReq.Context()); p.OrganisationID != orgID {
+		t.Fatalf("AuthenticateScimRequest did not set audit principal org: got %+v, want %s", p, orgID)
 	}
 }

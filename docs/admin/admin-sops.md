@@ -108,8 +108,8 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
           pg_has_role(current_user, 'dingodocs_tenant', 'SET') AS can_set_tenant_role,
           (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypass_rls;
    ```
-2. **Expected production output:** `can_set_tenant_role = t` and `bypass_rls = f`.
-3. If `can_set_tenant_role = f` (or logs contain `db.tenant_rls.inactive`), execute the DBA grant script in **Azure Deployment Guide Section 6**, restart all DingoDocs replicas, and re-run the query above.
+2. **Expected production output:** `can_set_tenant_role = t` and `bypass_rls = t`. The application role needs `BYPASSRLS` for sign-in, SCIM and background jobs, which work across organisations. Work inside an organisation switches to `dingodocs_tenant`, which does not have it. If one role owns the tables and runs the application, `bypass_rls = f` is correct, because an owner is not subject to the policies.
+3. If `can_set_tenant_role = f` (or logs contain `db.tenant_rls.inactive`), follow [Separate the roles](../deployment.md#separate-the-roles) (on Azure, read **Azure Deployment Guide Section 6** first), and re-run the query above.
 4. Confirm RLS policies are attached across tenant tables:
    ```sql
    SELECT schemaname, tablename, rowsecurity
@@ -160,7 +160,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 5. Restore object storage:
    - **RHEL / MinIO:** Extract `dingodocs-minio.tgz` into the staging MinIO volume (preserve `:Z` SELinux context with `restorecon -Rv` if needed).
    - **Azure Blob:** Restore point-in-time container state or copy versioned blobs referenced in `blob-manifest.json` using `azcopy`.
-6. Re-verify `dingodocs_tenant` RLS grants (SOP-03), run `dingodocs migrate` (the image's migrate command; `node dist/migrate.cjs` is still accepted by the image entrypoint), and start the staging web service.
+6. With separate roles, run `deploy/postgres/separate-roles.sql` in the restored database, because this dump carries no owners or grants. Re-verify `dingodocs_tenant` RLS grants (SOP-03), run `dingodocs migrate` (the image's migrate command; `node dist/migrate.cjs` is still accepted by the image entrypoint), and start the staging web service.
 7. **Verification gates (all must pass):**
    - `GET /api/ready` returns HTTP `200` (`database: ok`, `storage: ok`).
    - Sign in as an assessor, download 3 historical evidence files, and verify their SHA-256 hashes match the stored metadata.
@@ -263,11 +263,32 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
    GROUP BY action
    ORDER BY count(*) DESC;
    ```
-2. Confirm SIEM forwarding:
-   - **Azure:** Run the KQL queries in **Azure Deployment Guide Section 9.2** in Microsoft Sentinel / Log Analytics.
-   - **On-Prem:** Verify Fluent Bit / rsyslog delivery from `journalctl --user -u dingodocs-app.service` (RHEL) or container stdout (Tanzu) to Splunk/QRadar. These are application logs and do not contain audit events.
-   - **Audit events:** `SIEM_WEBHOOK_URL` forwards only some of them, has no queue and shows no failures. Read `audit_events` from PostgreSQL with a read-only account into your SIEM, and compare the counts from step 1 with what arrived.
-3. Confirm redaction invariant: spot-check logs to verify no passwords, session cookies, API keys (`dd_pat_` / `dd_svc_`), raw evidence bytes, or finding body content appear in stdout/SIEM logs.
+2. Confirm SIEM forwarding and delivery queue health:
+   - **Readiness endpoint and UI:** Check `GET /api/ready` (`siem.configured`, `siem.waiting`, `siem.deadLetter`, `siem.lastConfirmedDeliveryAt`, `siem.lastFailureAt`, `siem.lastError`) and the **SIEM delivery status** banner on **Audit Log** (`/audit`).
+   - **SIEM queue in PostgreSQL (read-only):**
+     ```sql
+     SELECT status, count(*), max(delivered_at) AS last_delivered, max(failed_at) AS last_failed
+     FROM siem_deliveries
+     GROUP BY status;
+
+     SELECT id, audit_event_id, attempts, last_error, failed_at
+     FROM siem_deliveries
+     WHERE status = 'dead_letter'
+     ORDER BY failed_at DESC
+     LIMIT 25;
+     ```
+   - **After an outage:** nothing has to be done. Events wait in the queue and are tried again, at first after seconds, later once an hour. They are kept for more than 7 days of attempts while the SIEM can't be reached or answers with an error. After its return, the last ones arrive within about an hour.
+   - **Given up:** `siem.deadLetter` above 0 means that events were set aside: the SIEM was away for longer, or it refused an event for its content ten times (HTTP `400`, `413`, `415` or `422`). Look at `last_error` in the query above and correct the cause. Then run this where the server runs, with its settings:
+     ```bash
+     dingodocs siem-resend --dry-run                 # how many events there are
+     dingodocs siem-resend                           # queue them again
+     docker compose exec app dingodocs siem-resend   # bundled Compose files
+     ```
+     The running server sends them. `--organisation <uuid>` limits it to one organisation. The command adds a `siem.events_resent` entry to the audit log of each organisation concerned and never repeats events whose delivery was confirmed. If a connection breaks after the SIEM has stored an event but before it answers, this event can arrive twice. Its `id` is the same, so the SIEM can drop the copy.
+   - **Application logs:** On Azure, run the KQL queries in **Azure Deployment Guide Section 9.2** in Microsoft Sentinel / Log Analytics; on-premises, verify Fluent Bit / rsyslog delivery from `journalctl --user -u dingodocs-app.service` (RHEL) or container stdout (Tanzu) to Splunk/QRadar. Application stdout logs carry operational and `http.refused` / `audit.siem.*` events; full audit events arrive via `SIEM_WEBHOOK_URL` (and remain stored in `audit_events`).
+3. Confirm database role separation and redaction invariant:
+   - Verify startup logs show `db.tenant_rls.active` and no `db.audit_table_owner_warning` (confirming `DATABASE_URL` connects as a non-owner role such as `dingodocs_app` with `SELECT, INSERT` only on `audit_events`).
+   - Spot-check logs and SIEM deliveries to verify no passwords, session cookies, API keys (`dd_pat_` / `dd_svc_`), raw evidence bytes, or finding body content appear in stdout or SIEM payloads.
 
 ---
 

@@ -253,7 +253,7 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 	// Impersonation sessions must never slide/extend even when dont_remember is absent,
 	// and must stop working immediately if the impersonator becomes banned or disabled.
 	var adminID string
-	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified, role) values ('Imp Admin', $1, true, 'admin') returning id`,
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified, role) values ('Imp Admin', $1, true, 'user') returning id`,
 		"imp-admin-"+GenerateID(8)+"@example.invalid").Scan(&adminID); err != nil {
 		t.Fatal(err)
 	}

@@ -132,6 +132,11 @@ func TestPortalHTTP(t *testing.T) {
 		if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(rec.Body.Len()) {
 			t.Fatalf("portal XLSX Content-Length = %q, want %d", got, rec.Body.Len())
 		}
+		var findingsExportAudits int
+		if err := hf.d.DB.System().QueryRow(context.Background(), `select count(*) from audit_events where organisation_id = $1 and actor_id = $2 and action = 'portal.findings.exported' and target_type = 'engagement' and target_id = $3`,
+			ids["orgA"], ids["clientUser"], eng).Scan(&findingsExportAudits); err != nil || findingsExportAudits < 2 {
+			t.Fatalf("portal.findings.exported count = %d, err = %v", findingsExportAudits, err)
+		}
 	})
 
 	t.Run("export errors keep their shapes", func(t *testing.T) {
@@ -177,6 +182,15 @@ func TestPortalHTTP(t *testing.T) {
 		rec = hf.do("client", "GET", "/api/portal/reports/"+ids["reportInternalVersion"]+"/preview", "", false)
 		if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"Report was not found"}` {
 			t.Fatal(rec.Code, rec.Body.String())
+		}
+		var previewAudits, downloadAudits int
+		if err := hf.d.DB.System().QueryRow(context.Background(), `select count(*) from audit_events where organisation_id = $1 and actor_id = $2 and action = 'portal.report.previewed' and target_type = 'report'`,
+			ids["orgA"], ids["clientUser"]).Scan(&previewAudits); err != nil || previewAudits != 1 {
+			t.Fatalf("portal.report.previewed count = %d, err = %v", previewAudits, err)
+		}
+		if err := hf.d.DB.System().QueryRow(context.Background(), `select count(*) from audit_events where organisation_id = $1 and actor_id = $2 and action = 'portal.report.downloaded' and target_type = 'report' and metadata->>'format' = 'pdf'`,
+			ids["orgA"], ids["clientUser"]).Scan(&downloadAudits); err != nil || downloadAudits != 1 {
+			t.Fatalf("portal.report.downloaded count = %d, err = %v", downloadAudits, err)
 		}
 	})
 

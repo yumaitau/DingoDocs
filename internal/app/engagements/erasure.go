@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
 
@@ -75,6 +76,15 @@ type ErasureReceipt struct {
 // worker processes first. Commit the deletion and its recovery marker together
 // before touching files. A failed file cleanup can then be safely resumed.
 func EraseClient(ctx context.Context, d *db.DB, root, org, id, confirm string) (ErasureReceipt, error) {
+	return EraseClientWithAudit(ctx, d, &audit.Logger{DB: d}, root, org, id, confirm)
+}
+
+// EraseClientWithAudit runs client erasure and records its audit events via
+// logger so SIEM queueing and redaction stay uniform with the rest of the app.
+func EraseClientWithAudit(ctx context.Context, d *db.DB, logger *audit.Logger, root, org, id, confirm string) (ErasureReceipt, error) {
+	if logger == nil {
+		logger = &audit.Logger{DB: d}
+	}
 	org, id = strings.ToLower(org), strings.ToLower(id)
 	if !db.IsUUID(org) || !db.IsUUID(id) || !filepath.IsAbs(root) {
 		return ErasureReceipt{}, errors.New("supply organisation and client UUIDs and an absolute LOCAL_STORAGE_ROOT")
@@ -205,7 +215,7 @@ func EraseClient(ctx context.Context, d *db.DB, root, org, id, confirm string) (
 		}
 		r.Status = "storage pending"
 		pending = true
-		return recordErasure(ctx, q, r, "client.erasure.pending", rootID)
+		return recordErasure(ctx, logger, r, "client.erasure.pending", rootID)
 	})
 	if err != nil {
 		return ErasureReceipt{}, err
@@ -233,7 +243,7 @@ func EraseClient(ctx context.Context, d *db.DB, root, org, id, confirm string) (
 	done.Status = "completed"
 	done.RecordedAt = time.Now().UTC()
 	err = d.WithTenant(ctx, org, func(ctx context.Context) error {
-		return recordErasure(ctx, d.Q(ctx), done, "client.erasure.completed", rootID)
+		return recordErasure(ctx, logger, done, "client.erasure.completed", rootID)
 	})
 	if err != nil {
 		return r, err
@@ -248,13 +258,18 @@ func markerPath(root, marker string) string {
 	return filepath.Join(root, ".erasure-"+marker+".pending")
 }
 
-func recordErasure(ctx context.Context, q db.Querier, r ErasureReceipt, action, rootID string) error {
-	metadata := struct {
+func recordErasure(ctx context.Context, logger *audit.Logger, r ErasureReceipt, action, rootID string) error {
+	metadata := audit.MetadataMap(struct {
 		ErasureReceipt
 		RootID string `json:"rootId"`
-	}{r, rootID}
-	_, err := q.Exec(ctx, `insert into audit_events(organisation_id,action,target_type,target_id,metadata) values ($1,$2,'client',$3,$4)`, r.OrganisationID, action, r.ClientID, metadata)
-	return err
+	}{r, rootID})
+	return logger.Record(ctx, audit.RequestMeta{}, audit.Event{
+		OrganisationID: r.OrganisationID,
+		Action:         action,
+		TargetType:     "client",
+		TargetID:       r.ClientID,
+		Metadata:       metadata,
+	})
 }
 
 func checkDirectory(root, org, id string) error {

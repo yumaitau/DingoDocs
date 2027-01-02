@@ -45,7 +45,7 @@ func (a scimAdmin) RemoveScimDomain(ctx context.Context, organisationID, userID,
 // NewScimAdmin builds the port. resolver nil = system DNS (tests inject one).
 func NewScimAdmin(d *app.Deps, resolver TxtResolver) app.ScimAdmin {
 	return scimAdmin{
-		scim:    &ScimService{DB: d.DB},
+		scim:    &ScimService{DB: d.DB, Audit: d.Audit},
 		domains: &DomainService{DB: d.DB, Audit: d.Audit, Resolver: resolver},
 	}
 }

@@ -90,25 +90,25 @@ func (s *Service) decrypt(value string) (string, error) {
 	return out, nil
 }
 
-// auditRaw inserts an audit row exactly like the services' direct
-// `db.insert(auditEvents)` calls: no request metadata and no redaction
-// (e.g. integration.jira.issue_created keeps metadata.jiraKey). It uses
-// Q(ctx) so it commits with the caller's transaction.
-func (s *Service) auditRaw(ctx context.Context, organisationID, actorID, action, targetType, targetID string, metadata any) error {
-	metadata = audit.ApplyImpersonationAny(ctx, &actorID, metadata)
-	var meta []byte
-	if metadata == nil {
-		meta = []byte("{}")
-	} else {
-		var err error
-		if meta, err = marshalJS(metadata); err != nil {
-			return err
-		}
+func (s *Service) auditLogger() *audit.Logger {
+	if s.D.Audit != nil {
+		return s.D.Audit
 	}
-	_, err := s.D.DB.Q(ctx).Exec(ctx, `insert into audit_events
-(organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1, $2, $3, $4, $5, $6)`, nullable(organisationID), nullable(actorID), action, targetType, nullable(targetID), meta)
-	return err
+	return &audit.Logger{DB: s.D.DB}
+}
+
+// auditRaw writes integration audit rows through the shared audit logger so
+// request metadata, attribution, redaction (preserving jiraKey/stableKey) and
+// SIEM queueing apply uniformly.
+func (s *Service) auditRaw(ctx context.Context, organisationID, actorID, action, targetType, targetID string, metadata any) error {
+	return s.auditLogger().Record(ctx, audit.RequestMeta{}, audit.Event{
+		OrganisationID: organisationID,
+		ActorID:        actorID,
+		Action:         action,
+		TargetType:     targetType,
+		TargetID:       targetID,
+		Metadata:       audit.MetadataMap(metadata),
+	})
 }
 
 func nullable(s string) any {

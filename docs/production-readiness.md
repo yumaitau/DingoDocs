@@ -415,6 +415,18 @@ Verified with Go integration tests against PostgreSQL 16 (with tenant RLS active
 - **Upgrade and rollback:** Same database schema (`0025_cleanup_items`, no new migration).
 - **Not verified in this batch:** Live external SMTP/SES relay for platform-admin alert emails (covered with an in-memory SMTP test double and `mail.Sender.SendAlert` unit tests).
 
+## Audit log and SIEM forwarding (2 January 2027)
+
+Checked with Go tests against PostgreSQL 16 and with web tests. The SIEM was a stand-in on the same computer.
+
+- **Outages:** with a test clock, the SIEM was away for 24 hours and for 7 days: not reachable, answering 503, 429, 401 or 404. Nothing was given up, and every event arrived once within an hour of its return. An event that the SIEM refuses for its content is set aside after ten attempts. `dingodocs siem-resend` queued such events again, left an audit entry and sent nothing twice.
+- **Queue:** an event is stored together with the change it describes, and neither exists without the other. Two workers, an expired claim and a stop in the middle of a delivery caused no loss. One organisation sees only its own delivery status.
+- **Entries:** headers and texts that the database can't store are cleaned, so the entry is written and the request goes through. Refused requests, exports and work done with service keys were recorded for the right person, key and organisation, also while impersonating. Passwords, keys and tokens were left out.
+- **Protection:** the tenant role and an account that doesn't own the table could add audit entries, but not change, delete or empty them.
+- **Upgrade:** a database with audit entries was taken from migration `0025` to `0026`. The entries were unchanged, and the older program could still write to the table.
+- **Separate database accounts:** the guide was followed word for word on a filled database of `15cd980` and on a new one, signing in with passwords. Migration, sign-in and writing worked, as did the way back. A simulated server without a superuser worked when its administrator had `BYPASSRLS` and otherwise stopped without a change. A dump of a database with separate accounts was restored on a fresh server and had the same rights again.
+- **Not checked:** the Compose commands of that guide, real managed databases, a real SIEM product, and delivery through a proxy or with a private certificate authority.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:
@@ -432,5 +444,5 @@ No release, tag, container publish, or cloud change was performed. Before cuttin
 1. **Build and pin artefacts:** Tag a release commit, build and scan the container image (`Dockerfile`), and deploy by immutable image digest.
 2. **Provision managed dependencies:** Dedicated PostgreSQL 16+ with TLS (`sslmode=verify-full` or `require`), least-privilege `dingodocs_app` user + `dingodocs_tenant` role, and automated encrypted off-host backups; encrypted private object storage (S3/R2/Azure Blob with versioning enabled for legal hold and destruction custody).
 3. **Configure production secrets and auth policy:** Inject unique 32+ byte random values for `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` from a secret manager; set `BETTER_AUTH_URL` and `TRUSTED_ORIGINS` to the public `https://` origin behind a TLS-terminating reverse proxy; configure real SMTP or SES with `REQUIRE_EMAIL_VERIFICATION=true`; set `SIGN_UP_MODE=invite` or `closed`.
-4. **Enable optional security integrations as required:** Deploy an internal ClamAV REST service for `MALWARE_SCAN_URL`, configure per-organisation SAML SSO + DNS-verified domains for SCIM, and collect `audit_events` from PostgreSQL if the SIEM needs them (`SIEM_WEBHOOK_URL` forwards only some).
+4. **Enable optional security integrations as required:** Deploy an internal ClamAV REST service for `MALWARE_SCAN_URL`, configure per-organisation SAML SSO + DNS-verified domains for SCIM, and set `SIEM_WEBHOOK_URL` to forward all audit events through the durable `siem_deliveries` queue while monitoring `/api/ready` (`siem`) and `/audit`.
 5. **Configure monitoring and run a restore drill:** Probe `/api/health` for liveness and `/api/ready` for readiness; alert on sustained `503` readiness, `jobs.deadLetter > 0`, `http.panic`, `db.tenant_rls.inactive`, and repeated auth lockouts; execute one backup-and-restore drill in staging using [Backup and restore](backup-restore.md) before onboarding the first live client engagement.

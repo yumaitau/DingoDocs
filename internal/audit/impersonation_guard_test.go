@@ -23,11 +23,8 @@ var (
 // ApplyImpersonationAny. Every entry must be an offline CLI, background system
 // job with no user session, or dev/test seeder.
 var nonRequestAuditInserts = map[string]string{
-	"internal/app/findings/evidence.go:ScanJobForOrg":                       "background malware-scan job has no user session",
-	"internal/app/engagements/erasure.go:recordErasure":                     "offline client erasure CLI has no user session",
-	"internal/app/tooling/fix_restricted_evidence.go:fixRestrictedEvidence": "offline evidence reclassification CLI writes actor_id=null",
-	"internal/app/tooling/seed/seed.go:Run":                                 "development database seeder",
-	"internal/app/tooling/seed/homelab.go:Homelab":                          "development homelab seeder",
+	"internal/app/tooling/seed/seed.go:Run":        "development database seeder",
+	"internal/app/tooling/seed/homelab.go:Homelab": "development homelab seeder",
 }
 
 // TestAllRequestAuditInsertsApplyImpersonation walks every non-test Go file in

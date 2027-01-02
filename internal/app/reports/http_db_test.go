@@ -245,12 +245,17 @@ func TestReportsHTTP(t *testing.T) {
 		t.Fatalf("title %q", edit.Report.Title)
 	}
 
-	// Live preview: CSP + literal markup + embedded screenshot.
+	// Live preview: CSP + literal markup + embedded screenshot + report.previewed audit row.
 	w = h.do("GET", "/api/v1/reports/"+reportID+"/preview", nil, false)
 	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox" ||
 		!strings.Contains(w.Body.String(), "&lt;script&gt; must remain text") || !strings.Contains(w.Body.String(), "data:image/png;base64,") ||
 		!strings.Contains(w.Body.String(), "This is report-specific content.") {
 		t.Fatalf("preview %d %s", w.Code, w.Header())
+	}
+	var previewAuditCount int
+	if err := h.pool.QueryRow(h.ctx, `select count(*) from audit_events where organisation_id = $1 and action = 'report.previewed' and target_type = 'report' and target_id = $2 and actor_id = $3`,
+		h.orgA, reportID, h.author).Scan(&previewAuditCount); err != nil || previewAuditCount != 1 {
+		t.Fatalf("report.previewed audit count = %d, err = %v", previewAuditCount, err)
 	}
 	if w := h.do("GET", "/api/v1/reports/"+uuid.NewString()+"/preview", nil, false); w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"error":"Report was not found"}` {
 		t.Fatalf("preview 404 %d %s", w.Code, w.Body.String())

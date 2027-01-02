@@ -17,12 +17,16 @@ import (
 //   - service key (dd_svc_): ServiceAccountID + APIKeyID + Scopes, UserID is
 //     the key creator (createdBy) as in authenticateApiRequest, Role empty.
 type Actor struct {
-	OrganisationID   string
-	UserID           string
-	Role             string
-	ServiceAccountID string
-	APIKeyID         string
-	Scopes           []string
+	OrganisationID     string
+	UserID             string
+	Role               string
+	ServiceAccountID   string
+	ServiceAccountName string
+	APIKeyID           string
+	APIKeyKind         string
+	APIKeyPrefix       string
+	APIKeyName         string
+	Scopes             []string
 
 	// Session-only details (requireOrganisationContext).
 	OrganisationSlug string

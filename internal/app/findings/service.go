@@ -89,32 +89,24 @@ type auditRow struct {
 	Previous, Next               any
 }
 
+func (s *Service) auditLogger() *audit.Logger {
+	if s.d.Audit != nil {
+		return s.d.Audit
+	}
+	return &audit.Logger{DB: s.d.DB}
+}
+
 func (s *Service) audit(ctx context.Context, a Actor, row auditRow) error {
-	marshal := func(v any) any {
-		if v == nil {
-			return nil
-		}
-		b, _ := json.Marshal(v)
-		return b
-	}
-	actorID := a.UserID
-	metadata := audit.ApplyImpersonationAny(ctx, &actorID, row.Metadata)
-	var actor any
-	if actorID != "" {
-		actor = actorID
-	}
-	var target any
-	if row.TargetID != "" {
-		target = row.TargetID
-	}
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into audit_events
-(organisation_id, actor_id, action, target_type, target_id, metadata, previous_values, new_values)
-values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		a.OrganisationID, actor, row.Action, row.TargetType, target, marshal(metadata), marshal(row.Previous), marshal(row.Next))
-	return err
+	return s.auditLogger().Record(ctx, audit.RequestMeta{}, audit.Event{
+		OrganisationID: a.OrganisationID,
+		ActorID:        a.UserID,
+		Action:         row.Action,
+		TargetType:     row.TargetType,
+		TargetID:       row.TargetID,
+		Metadata:       audit.MetadataMap(row.Metadata),
+		PreviousValues: audit.MetadataMap(row.Previous),
+		NewValues:      audit.MetadataMap(row.Next),
+	})
 }
 
 // ---- loaders ---------------------------------------------------------------

@@ -48,28 +48,17 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 	return authz.Role(role), err
 }
 
-// auditDirect mirrors the TS `db.insert(auditEvents).values(...)` calls: a
-// plain insert (no request metadata, no redaction, no SIEM forwarding,
-// unlike recordAudit). Runs on Q(ctx) so it commits with the caller.
+func (h *handler) auditLogger() *audit.Logger {
+	if h.d.Audit != nil {
+		return h.d.Audit
+	}
+	return &audit.Logger{DB: h.d.DB}
+}
+
+// auditDirect writes audit rows through the shared audit logger so request
+// metadata, attribution, redaction and SIEM queueing apply uniformly.
 func (h *handler) auditDirect(ctx context.Context, e audit.Event) error {
-	e.Metadata = audit.ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
-	metadata := e.Metadata
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	var prev, next any
-	if e.PreviousValues != nil {
-		prev = rawJSON(e.PreviousValues)
-	}
-	if e.NewValues != nil {
-		next = rawJSON(e.NewValues)
-	}
-	_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into audit_events
-(organisation_id, actor_id, action, target_type, target_id, metadata, previous_values, new_values)
-values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		nullIfEmpty(e.OrganisationID), nullIfEmpty(e.ActorID), e.Action, e.TargetType, nullIfEmpty(e.TargetID),
-		rawJSON(metadata), prev, next)
-	return err
+	return h.auditLogger().Record(ctx, audit.RequestMeta{}, e)
 }
 
 func nullIfEmpty(s string) any {

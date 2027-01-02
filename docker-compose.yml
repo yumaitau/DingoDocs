@@ -6,7 +6,11 @@ services:
       context: .
       dockerfile: Dockerfile
     environment:
-      DATABASE_URL: postgres://dingodocs:${POSTGRES_PASSWORD:-dingodocs}@postgres:5432/dingodocs
+      # Without DINGODOCS_DATABASE_URL in .env, the application connects as a
+      # PostgreSQL superuser, which table privileges do not restrict. To run it
+      # with a role of its own, follow "PostgreSQL roles and row-level security"
+      # in docs/deployment.md. Create the roles before you set this.
+      DATABASE_URL: ${DINGODOCS_DATABASE_URL:-postgres://dingodocs:${POSTGRES_PASSWORD:-dingodocs}@postgres:5432/dingodocs}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:3000}
@@ -100,6 +104,8 @@ services:
     command: ["migrate"]
     environment:
       DATABASE_URL: postgres://dingodocs:${POSTGRES_PASSWORD:-dingodocs}@postgres:5432/dingodocs
+      # Set together with DINGODOCS_DATABASE_URL: the role that owns the tables.
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

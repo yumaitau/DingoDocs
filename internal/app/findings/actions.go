@@ -1573,6 +1573,7 @@ func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
 			x.writeErr(w, r, err)
 			return
 		}
+		authz.RecordInBandRefusal(x.svc.auditLogger(), r, authz.Actor{}, err)
 		ok(w, findingAssistError{Error: userFacing(err, "AI assist failed")})
 		return
 	}
@@ -1626,6 +1627,7 @@ func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
 			x.writeErr(w, r, err)
 			return
 		}
+		authz.RecordInBandRefusal(x.svc.auditLogger(), r, authz.Actor{}, err)
 		ok(w, findingAssistError{Error: userFacing(err, "AI assist failed")})
 		return
 	}

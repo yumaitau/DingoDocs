@@ -1,7 +1,10 @@
 package platform
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -67,6 +70,11 @@ type auditRow struct {
 	ImpersonatedUserID    *string    `json:"impersonatedUserId,omitempty"`
 	ImpersonatedUserName  *string    `json:"impersonatedUserName,omitempty"`
 	ImpersonatedUserEmail *string    `json:"impersonatedUserEmail,omitempty"`
+	APIKeyID              *string    `json:"apiKeyId,omitempty"`
+	APIKeyKind            *string    `json:"apiKeyKind,omitempty"`
+	APIKeyPrefix          *string    `json:"apiKeyPrefix,omitempty"`
+	ServiceAccountID      *string    `json:"serviceAccountId,omitempty"`
+	ServiceAccountName    *string    `json:"serviceAccountName,omitempty"`
 	Action                string     `json:"action"`
 	TargetType            string     `json:"targetType"`
 	TargetID              *string    `json:"targetId"`
@@ -136,42 +144,66 @@ func buildAuditQuery(organisationID string, f AuditListFilters, a *db.Args) stri
 	}
 	if f.Q != "" {
 		p := a.Add("%" + f.Q + "%")
-		conditions = append(conditions, "(ae.action ilike "+p+" or ae.target_type ilike "+p+" or ae.target_id ilike "+p+" or coalesce(u.name, '') ilike "+p+" or coalesce(u.email, '') ilike "+p+" or coalesce(imp_u.name, '') ilike "+p+" or coalesce(imp_u.email, '') ilike "+p+")")
+		conditions = append(conditions, "(ae.action ilike "+p+
+			" or ae.target_type ilike "+p+
+			" or ae.target_id ilike "+p+
+			" or coalesce(u.name, '') ilike "+p+
+			" or coalesce(u.email, '') ilike "+p+
+			" or coalesce(imp_u.name, '') ilike "+p+
+			" or coalesce(imp_u.email, '') ilike "+p+
+			" or coalesce(ae.metadata->>'serviceAccountId', '') ilike "+p+
+			" or coalesce(ae.metadata->>'serviceAccountName', '') ilike "+p+
+			" or coalesce(ae.metadata->>'apiKeyPrefix', '') ilike "+p+
+			" or coalesce(ae.metadata->>'apiKeyId', '') ilike "+p+
+			" or coalesce(ae.metadata->>'apiKeyKind', '') ilike "+p+")")
 	}
 	return ` from audit_events ae left join users u on u.id = ae.actor_id left join users imp_u on imp_u.id = case when (ae.metadata->>'impersonatedUserId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (ae.metadata->>'impersonatedUserId')::uuid end where ` + db.And(conditions...)
 }
 
-func queryAuditRows(ctx context.Context, q db.Querier, from string, a *db.Args, limit, offset int, timeZone string) ([]auditRow, error) {
+func queryAuditRowsWithTotal(ctx context.Context, q db.Querier, from string, a *db.Args, limit, offset int, timeZone string) ([]auditRow, int, error) {
 	limitArg := a.Add(limit)
 	offsetArg := a.Add(offset)
-	rows, err := q.Query(ctx, `select ae.id, ae.organisation_id, ae.actor_id, u.name, u.email, nullif(ae.metadata->>'impersonatedUserId', ''), imp_u.name, imp_u.email, ae.action, ae.target_type, ae.target_id, ae.ip_address,
-  ae.user_agent, ae.request_id, ae.metadata, ae.previous_values, ae.new_values, ae.created_at`+from+
+	rows, err := q.Query(ctx, `select ae.id, ae.organisation_id, ae.actor_id, u.name, u.email,
+  nullif(ae.metadata->>'impersonatedUserId', ''), imp_u.name, imp_u.email,
+  nullif(ae.metadata->>'apiKeyId', ''), nullif(ae.metadata->>'apiKeyKind', ''), nullif(ae.metadata->>'apiKeyPrefix', ''),
+  case when ae.metadata->>'apiKeyKind' = 'service' then nullif(ae.metadata->>'serviceAccountId', '') end,
+  case when ae.metadata->>'apiKeyKind' = 'service' then nullif(ae.metadata->>'serviceAccountName', '') end,
+  ae.action, ae.target_type, ae.target_id, ae.ip_address,
+  ae.user_agent, ae.request_id, ae.metadata, ae.previous_values, ae.new_values, ae.created_at,
+  count(*) over()::int`+from+
 		` order by ae.created_at desc, ae.id desc limit `+limitArg+` offset `+offsetArg, a.Values()...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []auditRow{}
+	total := 0
 	for rows.Next() {
 		var r auditRow
 		var meta, prev, next []byte
-		if err := rows.Scan(&r.ID, &r.OrganisationID, &r.ActorID, &r.ActorName, &r.ActorEmail, &r.ImpersonatedUserID, &r.ImpersonatedUserName, &r.ImpersonatedUserEmail, &r.Action, &r.TargetType, &r.TargetID,
-			&r.IPAddress, &r.UserAgent, &r.RequestID, &meta, &prev, &next, &r.CreatedAt.Time); err != nil {
-			return nil, err
+		var rowTotal int
+		if err := rows.Scan(&r.ID, &r.OrganisationID, &r.ActorID, &r.ActorName, &r.ActorEmail,
+			&r.ImpersonatedUserID, &r.ImpersonatedUserName, &r.ImpersonatedUserEmail,
+			&r.APIKeyID, &r.APIKeyKind, &r.APIKeyPrefix, &r.ServiceAccountID, &r.ServiceAccountName,
+			&r.Action, &r.TargetType, &r.TargetID,
+			&r.IPAddress, &r.UserAgent, &r.RequestID, &meta, &prev, &next, &r.CreatedAt.Time, &rowTotal); err != nil {
+			return nil, 0, err
 		}
 		r.Metadata, r.PreviousValues, r.NewValues = meta, prev, next
 		r.CreatedAtLabel = FormatDateTime(&r.CreatedAt.Time, timeZone)
+		total = rowTotal
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
-// escapeLike escapes nothing: drizzle ilike passed `%${q}%` verbatim, so
-// % and _ in q stay wildcards exactly as before.
-func loadAuditEvents(ctx context.Context, q db.Querier, organisationID string, f AuditListFilters, timeZone string) ([]auditRow, error) {
+// loadAuditEvents loads up to auditExportLimit rows plus the total matching
+// count from a single SQL snapshot so CSV exports cannot report inconsistent
+// row vs total counts under concurrent audit writes.
+func loadAuditEvents(ctx context.Context, q db.Querier, organisationID string, f AuditListFilters, timeZone string) ([]auditRow, int, error) {
 	var a db.Args
 	from := buildAuditQuery(organisationID, f, &a)
-	return queryAuditRows(ctx, q, from, &a, auditExportLimit, 0, timeZone)
+	return queryAuditRowsWithTotal(ctx, q, from, &a, auditExportLimit, 0, timeZone)
 }
 
 func loadAuditEventsPage(ctx context.Context, q db.Querier, organisationID string, f AuditListFilters, reqPage int, timeZone string) ([]auditRow, auditPageMeta, error) {
@@ -183,7 +215,7 @@ func loadAuditEventsPage(ctx context.Context, q db.Querier, organisationID strin
 	}
 	pageNum := clampAuditPage(reqPage, total, auditPageSize)
 	offset := (pageNum - 1) * auditPageSize
-	rows, err := queryAuditRows(ctx, q, from, &a, auditPageSize, offset, timeZone)
+	rows, _, err := queryAuditRowsWithTotal(ctx, q, from, &a, auditPageSize, offset, timeZone)
 	if err != nil {
 		return nil, auditPageMeta{}, err
 	}
@@ -212,11 +244,64 @@ func deref(s *string) string {
 	return *s
 }
 
-// AuditEventsToCSV mirrors auditEventsToCsv (CRLF line endings).
-func auditEventsToCSV(rows []auditRow, timeZone string) string {
-	lines := []string{"action,targetType,targetId,actorId,createdAt,requestId"}
+func compactAuditJSON(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("{}")) || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, trimmed); err != nil {
+		return string(trimmed)
+	}
+	return buf.String()
+}
+
+const auditCSVHeader = "action,targetType,targetId,actorId,createdAt,requestId,actorName,actorEmail,ipAddress,apiKeyId,apiKeyKind,serviceAccountName,details"
+
+// auditEventsToCSV builds the RFC 4180 CSV with CRLF line endings. When total
+// exceeds the export limit, it appends a clear audit.export.truncated marker
+// row at the end so downstream consumers never mistake a partial file for the
+// full audit trail.
+func auditEventsToCSV(rows []auditRow, timeZone string, total int, requestID string) string {
+	lines := []string{auditCSVHeader}
 	for _, r := range rows {
-		cells := []string{r.Action, r.TargetType, deref(r.TargetID), deref(r.ActorID), FormatDateTime(&r.CreatedAt.Time, timeZone), deref(r.RequestID)}
+		cells := []string{
+			r.Action,
+			r.TargetType,
+			deref(r.TargetID),
+			deref(r.ActorID),
+			FormatDateTime(&r.CreatedAt.Time, timeZone),
+			deref(r.RequestID),
+			deref(r.ActorName),
+			deref(r.ActorEmail),
+			deref(r.IPAddress),
+			deref(r.APIKeyID),
+			deref(r.APIKeyKind),
+			deref(r.ServiceAccountName),
+			compactAuditJSON(r.Metadata),
+		}
+		for i, c := range cells {
+			cells[i] = CSVCell(c)
+		}
+		lines = append(lines, strings.Join(cells, ","))
+	}
+	if total > len(rows) {
+		notice := fmt.Sprintf("Export truncated: exported %d of %d matching events (limit %d). Narrow filters to export all events.", len(rows), total, auditExportLimit)
+		cells := []string{
+			"audit.export.truncated",
+			"audit_export",
+			"",
+			"",
+			"",
+			requestID,
+			"",
+			"",
+			"",
+			"",
+			"",
+			"",
+			notice,
+		}
 		for i, c := range cells {
 			cells[i] = CSVCell(c)
 		}
@@ -239,29 +324,67 @@ func (h *handler) exportAudit(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("format=csv is required"))
 		return
 	}
-	var rows []auditRow
+	var (
+		rows  []auditRow
+		total int
+	)
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		// audit_events has no RLS; the organisation predicate scopes it.
-		rows, err = loadAuditEvents(ctx, h.d.DB.Q(ctx), actor.OrganisationID, filters, actor.TimeZone)
-		return err
+		var loadErr error
+		rows, total, loadErr = loadAuditEvents(ctx, h.d.DB.Q(ctx), actor.OrganisationID, filters, actor.TimeZone)
+		if loadErr != nil {
+			return loadErr
+		}
+		truncated := total > len(rows)
+		meta := map[string]any{
+			"format":      "csv",
+			"rowCount":    len(rows),
+			"totalCount":  total,
+			"exportLimit": auditExportLimit,
+			"truncated":   truncated,
+		}
+		if filters.Q != "" {
+			meta["q"] = filters.Q
+		}
+		if filters.Action != "" {
+			meta["action"] = filters.Action
+		}
+		if filters.TargetType != "" {
+			meta["targetType"] = filters.TargetType
+		}
+		return h.auditLogger().Record(ctx, audit.MetaFrom(r), audit.Event{
+			OrganisationID: actor.OrganisationID,
+			ActorID:        actor.UserID,
+			Action:         "audit.exported",
+			TargetType:     "organisation",
+			TargetID:       actor.OrganisationID,
+			Metadata:       meta,
+		})
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	truncated := total > len(rows)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="audit-events.csv"`)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Audit-Export-Truncated", strconv.FormatBool(truncated))
+	w.Header().Set("X-Audit-Export-Limit", strconv.Itoa(auditExportLimit))
+	w.Header().Set("X-Audit-Export-Row-Count", strconv.Itoa(len(rows)))
+	w.Header().Set("X-Audit-Export-Total-Count", strconv.Itoa(total))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(auditEventsToCSV(rows, actor.TimeZone)))
+	_, _ = w.Write([]byte(auditEventsToCSV(rows, actor.TimeZone, total, httpx.RequestID(r))))
 }
 
 type auditPageData struct {
-	Filters    AuditListFilters `json:"filters"`
-	CSVHref    string           `json:"csvHref"`
-	Rows       []auditRow       `json:"rows"`
-	Pagination auditPageMeta    `json:"pagination"`
+	Filters     AuditListFilters  `json:"filters"`
+	CSVHref     string            `json:"csvHref"`
+	ExportLimit int               `json:"exportLimit"`
+	SIEM        *audit.SIEMStatus `json:"siem,omitempty"`
+	Rows        []auditRow        `json:"rows"`
+	Pagination  auditPageMeta     `json:"pagination"`
 }
 
 // auditPage is the /audit page data (requirePermission("audit:view")).
@@ -275,14 +398,18 @@ func (h *handler) auditPage(w http.ResponseWriter, r *http.Request) {
 	}
 	filters := ReadAuditListFilters(r.URL.Query())
 	reqPage := parseAuditPage(r.URL.Query().Get("page"))
-	data := auditPageData{Filters: filters, CSVHref: AuditCSVHref(filters)}
+	data := auditPageData{Filters: filters, CSVHref: AuditCSVHref(filters), ExportLimit: auditExportLimit}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		data.Rows, data.Pagination, err = loadAuditEventsPage(ctx, h.d.DB.Q(ctx), actor.OrganisationID, filters, reqPage, actor.TimeZone)
-		return err
+		var loadErr error
+		data.Rows, data.Pagination, loadErr = loadAuditEventsPage(ctx, h.d.DB.Q(ctx), actor.OrganisationID, filters, reqPage, actor.TimeZone)
+		return loadErr
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
+	}
+	if siemStatus, siemErr := h.auditLogger().SIEMStatusForOrganisation(r.Context(), actor.OrganisationID); siemErr == nil {
+		data.SIEM = &siemStatus
 	}
 	privateNoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, data)

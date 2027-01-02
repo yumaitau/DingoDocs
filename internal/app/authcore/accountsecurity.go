@@ -649,7 +649,7 @@ func (s *AccountSecurity) RemoveOrganisationMember(ctx context.Context, a authz.
 		if err != nil {
 			return err
 		}
-		if err := audit.RevokeMemberPortalAccess(ctx, q, a.OrganisationID, userID, a.UserID); err != nil {
+		if err := audit.RevokeMemberPortalAccess(ctx, s.d.Audit, a.OrganisationID, userID, a.UserID); err != nil {
 			return err
 		}
 		keys, err := q.Exec(ctx, `update api_keys set revoked_at = now() where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, a.OrganisationID, userID)

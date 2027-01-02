@@ -327,6 +327,36 @@ func ClientIP(r *http.Request) string {
 	return ""
 }
 
+// CleanText makes text from outside safe to store: PostgreSQL refuses invalid
+// UTF-8 in text and NUL in text and jsonb. Both become U+FFFD, so that it stays
+// visible that something was there. Text over max characters is cut and ends
+// with an ellipsis.
+func CleanText(s string, max int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+	if len(s) <= max {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == max-1 {
+			if utf8.RuneCountInString(s[i:]) <= 1 {
+				return s
+			}
+			return s[:i] + "…"
+		}
+		n++
+	}
+	return s
+}
+
+// MaxUserAgentLen is the number of characters stored of a User-Agent header.
+const MaxUserAgentLen = 512
+
+// UserAgent is the request's User-Agent, safe to store.
+func UserAgent(r *http.Request) string {
+	return CleanText(r.UserAgent(), MaxUserAgentLen)
+}
+
 // MediaType returns the lower-case media type of Content-Type.
 func MediaType(r *http.Request) string {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))

@@ -4,6 +4,13 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Audit log and SIEM forwarding
+
+- **The SIEM gets every audit event, also after an outage.** Events wait in a stored queue and are sent again until the SIEM confirms them, for more than a week if it can't be reached. `/api/ready` and **Audit Log** show what is waiting and when the last delivery was confirmed. `dingodocs siem-resend` sends events again that were given up. Internal HTTPS addresses are allowed.
+- **The audit log is more complete** and says more about each event, including which service key was used. An audit CSV that reaches the limit of 10,000 rows says so in the file and on the page. It has more columns, so check scripts that read it.
+- **The audit table is better protected**, and the server can run with a database account that doesn't own the tables. `dingodocs migrate` takes its own account from `MIGRATION_DATABASE_URL`.
+- Migration `0026` is required. Read the [upgrade notes](docs/upgrade.md) before you set up separate database accounts.
+
 ### Platform administration, session revocation and sign-in lockout
 
 - **Platform administrator auditing and alerts:** Every platform administrator action (`list-users`, `get-user`, `create-user`, `update-user`, `set-role`, `ban-user`, `unban-user`, `set-user-password`, `remove-user`, `list-user-sessions`, `revoke-user-session`, `revoke-user-sessions`, `impersonate-user`, and `stop-impersonating`) records its own `platform_admin.*` audit event with request metadata. State-changing and impersonation actions also notify other active platform administrators in-app and asynchronously by email when mail delivery is configured. Removing or banning the last active platform administrator and enabling two-factor authentication without a verified authenticator are refused.

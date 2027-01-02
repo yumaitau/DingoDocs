@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 )
@@ -42,8 +43,9 @@ type SAMLAccountAdapter interface {
 
 // SAMLService implements the resolution against the database.
 type SAMLService struct {
-	DB  *db.DB
-	Now func() time.Time
+	DB    *db.DB
+	Audit *audit.Logger
+	Now   func() time.Time
 }
 
 func (s *SAMLService) now() time.Time {
@@ -105,7 +107,10 @@ func (s *SAMLService) AuditSAML(ctx context.Context, organisationID, action, use
 	if userID != "" {
 		target = "user"
 	}
-	return insertAudit(ctx, s.DB.System(), auditRow{
+	if strings.Contains(action, "failed") || strings.Contains(action, "rejected") {
+		audit.MarkRefusalAudited(ctx)
+	}
+	return insertAudit(db.WithoutScope(ctx), s.Audit, s.DB, auditRow{
 		OrganisationID: organisationID, ActorID: userID, Action: action, TargetType: target, TargetID: userID,
 		IPAddress: meta.IPAddress, UserAgent: meta.UserAgent, RequestID: meta.RequestID, Metadata: m,
 	})

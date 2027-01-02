@@ -183,4 +183,104 @@ describe("audit page", () => {
       replace.mockRestore();
     }
   });
+
+  it("displays SIEM delivery status warning, CSV truncation notice, service key attribution, and empty text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          filters: { q: "", action: "", targetType: "", format: "" },
+          csvHref: "/api/exports/audit?format=csv",
+          exportLimit: 10000,
+          siem: {
+            configured: true,
+            waiting: 3,
+            deadLetter: 2,
+            lastConfirmedDeliveryAt: "2027-01-01T10:00:00.000Z",
+            lastFailureAt: "2027-01-01T10:05:00.000Z",
+            lastError: "HTTP 503",
+          },
+          pagination: { page: 1, pageSize: 50, total: 10042 },
+          rows: [
+            {
+              id: "ev-svc-1",
+              action: "finding.created",
+              targetType: "finding",
+              targetId: "12345678-1111-2222-3333-444444444444",
+              actorId: "abcdef12-1111-2222-3333-444444444444",
+              actorName: "Dana Owner",
+              actorEmail: "dana@example.test",
+              apiKeyId: "99999999-1111-2222-3333-444444444444",
+              apiKeyKind: "service",
+              apiKeyPrefix: "dd_svc_abcd",
+              serviceAccountId: "88888888-1111-2222-3333-444444444444",
+              serviceAccountName: "Nightly Nuclei Bot",
+              requestId: "req-svc-1",
+              createdAtLabel: "2 Jan 2027, 10:00 am AEDT",
+            },
+            {
+              id: "ev-human-key-create",
+              action: "api_key.created",
+              targetType: "api_key",
+              targetId: "77777777-1111-2222-3333-444444444444",
+              actorId: "abcdef12-1111-2222-3333-444444444444",
+              actorName: "Dana Owner",
+              actorEmail: "dana@example.test",
+              serviceAccountId: "66666666-1111-2222-3333-444444444444",
+              serviceAccountName: "Human Created Bot",
+              requestId: "req-human-1",
+              createdAtLabel: "2 Jan 2027, 10:01 am AEDT",
+            },
+          ],
+        }),
+      ),
+    );
+
+    renderAudit();
+    expect(
+      await screen.findByText(/SIEM forwarding: Configured/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Waiting: 3")).toBeInTheDocument();
+    expect(screen.getByText("Given up: 2")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Last confirmed delivery: 2027-01-01T10:00:00.000Z/),
+    ).toBeInTheDocument();
+
+    const alerts = screen.getAllByRole("alert");
+    expect(
+      alerts.some(
+        (el) =>
+          /SIEM delivery warning: 2 event\(s\) given up\..*siem-resend/.test(
+            el.textContent ?? "",
+          ) && /HTTP 503/.test(el.textContent ?? ""),
+      ),
+    ).toBe(true);
+    expect(
+      alerts.some((el) =>
+        /CSV export is limited to 10,000 events/.test(el.textContent ?? ""),
+      ),
+    ).toBe(true);
+
+    expect(
+      screen.getByText("Service key: Nightly Nuclei Bot (dd_svc_abcd)"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Human Created Bot/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the expected empty-state text when no events match", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          filters: { q: "", action: "", targetType: "", format: "" },
+          csvHref: "/api/exports/audit?format=csv",
+          rows: [],
+        }),
+      ),
+    );
+    renderAudit();
+    expect(
+      await screen.findByText("No audit events recorded yet."),
+    ).toBeInTheDocument();
+  });
 });

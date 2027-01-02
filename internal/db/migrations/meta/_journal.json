@@ -183,6 +183,13 @@
       "when": 1798830000000,
       "tag": "0025_cleanup_items",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798900000000,
+      "tag": "0026_audit_siem_and_hardening",
+      "breakpoints": true
     }
   ]
 }

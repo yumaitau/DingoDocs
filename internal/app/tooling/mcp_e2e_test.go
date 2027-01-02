@@ -314,8 +314,15 @@ values ('mcp-consultant@dingodocs.local', 'MCP Consultant', true) returning id`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `delete from organisation_members where user_id = $1`, consultantID)
-		_, _ = pool.Exec(context.Background(), `delete from users where id = $1`, consultantID)
+		bg := context.Background()
+		if tx, err := pool.Begin(bg); err == nil {
+			_, _ = tx.Exec(bg, `alter table audit_events disable trigger audit_events_append_only`)
+			_, _ = tx.Exec(bg, `delete from audit_events where actor_id = $1`, consultantID)
+			_, _ = tx.Exec(bg, `alter table audit_events enable trigger audit_events_append_only`)
+			_ = tx.Commit(bg)
+		}
+		_, _ = pool.Exec(bg, `delete from organisation_members where user_id = $1`, consultantID)
+		_, _ = pool.Exec(bg, `delete from users where id = $1`, consultantID)
 	})
 	if _, err := pool.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at)
 values ($1, $2, 'consultant', now())`, seed.OrganisationID, consultantID); err != nil {
@@ -577,5 +584,88 @@ returning id`, seed.OrganisationID, seed.ClientID).Scan(&engID); err != nil {
 	})
 	if attachErr {
 		t.Fatalf("attach_evidence_to_finding failed: %s", attachText)
+	}
+}
+
+func TestMCPRefusalsAuditAccessRefusedWithServiceKeyAttribution(t *testing.T) {
+	pool, url := testdb.Open(t)
+	ctx := context.Background()
+	database := db.New(pool)
+	if err := seed.Run(ctx, database, seed.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a dedicated service account and dd_svc_ key with engagements:read + findings:write.
+	raw := make([]byte, 24)
+	_, _ = rand.Read(raw)
+	svcToken := "dd_svc_" + hex.EncodeToString(raw)
+	svcPrefix := svcToken[:12]
+	var saID, keyID string
+	if err := pool.QueryRow(ctx, `insert into service_accounts (organisation_id, name, created_by)
+values ($1, 'MCP Refusal Test Bot', $2) returning id`, seed.OrganisationID, seed.UserID).Scan(&saID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `insert into api_keys (organisation_id, name, kind, service_account_id, key_prefix, key_hash, scopes, created_by)
+values ($1, 'MCP Refusal Svc Key', 'service', $2, $3, $4, $5, $6) returning id`,
+		seed.OrganisationID, saID, svcPrefix, authz.TokenHash(svcToken), []string{"engagements:read"}, seed.UserID).Scan(&keyID); err != nil {
+		t.Fatal(err)
+	}
+	rawFull := make([]byte, 24)
+	_, _ = rand.Read(rawFull)
+	fullSvcToken := "dd_svc_" + hex.EncodeToString(rawFull)
+	fullSvcPrefix := fullSvcToken[:12]
+	var fullKeyID string
+	if err := pool.QueryRow(ctx, `insert into api_keys (organisation_id, name, kind, service_account_id, key_prefix, key_hash, scopes, created_by)
+values ($1, 'MCP Full Svc Key', 'service', $2, $3, $4, $5, $6) returning id`,
+		seed.OrganisationID, saID, fullSvcPrefix, authz.TokenHash(fullSvcToken), []string{"findings:write"}, seed.UserID).Scan(&fullKeyID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		tx, err := pool.Begin(context.Background())
+		if err == nil {
+			defer tx.Rollback(context.Background())
+			_, _ = tx.Exec(context.Background(), `alter table audit_events disable trigger audit_events_append_only`)
+			_, _ = tx.Exec(context.Background(), `delete from audit_events where action = 'access.refused' and target_type = 'mcp_tool' and metadata->>'serviceAccountId' = $1`, saID)
+			_, _ = tx.Exec(context.Background(), `alter table audit_events enable trigger audit_events_append_only`)
+			_ = tx.Commit(context.Background())
+		}
+		_, _ = pool.Exec(context.Background(), `delete from api_keys where id in ($1, $2)`, keyID, fullKeyID)
+		_, _ = pool.Exec(context.Background(), `delete from service_accounts where id = $1`, saID)
+	})
+
+	base := serveMCP(t, database, url, func(*http.Request) {})
+
+	// 1. Missing scope refusal -> HTTP 200 JSON-RPC isError:true + access.refused with service key attribution.
+	code, body := postMCP(t, base, "Bearer "+svcToken, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"create_finding_write_up","arguments":{}}}`)
+	if code != 200 || !strings.Contains(body, `API key does not grant findings:write`) {
+		t.Fatalf("scope refusal: %d %s", code, body)
+	}
+	var scopeReason, scopeKind, scopeSA string
+	if err := pool.QueryRow(ctx, `select metadata->>'reason', metadata->>'apiKeyKind', metadata->>'serviceAccountName'
+from audit_events
+where organisation_id = $1 and action = 'access.refused' and target_type = 'mcp_tool' and target_id = 'create_finding_write_up'
+  and metadata->>'apiKeyId' = $2
+order by created_at desc limit 1`, seed.OrganisationID, keyID).Scan(&scopeReason, &scopeKind, &scopeSA); err != nil {
+		t.Fatalf("missing MCP scope access.refused row: %v", err)
+	}
+	if !strings.Contains(scopeReason, "findings:write") || scopeKind != "service" || scopeSA != "MCP Refusal Test Bot" {
+		t.Fatalf("unexpected MCP scope refusal audit: reason=%q kind=%q sa=%q", scopeReason, scopeKind, scopeSA)
+	}
+
+	// 2. Forbidden agent workflow transition -> HTTP 200 JSON-RPC isError:true + access.refused with service key attribution.
+	code, body = postMCP(t, base, "Bearer "+fullSvcToken, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"transition_finding","arguments":{"findingId":"11111111-1111-1111-1111-111111111111","status":"published"}}}`)
+	if code != 200 || !strings.Contains(body, `"isError":true`) {
+		t.Fatalf("transition refusal: %d %s", code, body)
+	}
+	var transTool, transKind, transSA string
+	if err := pool.QueryRow(ctx, `select metadata->>'tool', metadata->>'apiKeyKind', metadata->>'serviceAccountName'
+from audit_events
+where organisation_id = $1 and action = 'access.refused' and target_type = 'mcp_tool' and target_id = 'transition_finding'
+  and metadata->>'apiKeyId' = $2
+order by created_at desc limit 1`, seed.OrganisationID, fullKeyID).Scan(&transTool, &transKind, &transSA); err != nil {
+		t.Fatalf("missing MCP transition access.refused row: %v", err)
+	}
+	if transTool != "transition_finding" || transKind != "service" || transSA != "MCP Refusal Test Bot" {
+		t.Fatalf("unexpected MCP transition refusal audit: tool=%q kind=%q sa=%q", transTool, transKind, transSA)
 	}
 }

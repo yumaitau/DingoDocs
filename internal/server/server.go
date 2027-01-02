@@ -35,6 +35,7 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	root.Use(httpx.SecurityHeaders(d.Config.Env == "development"))
 	root.Use(httpx.ForwardedFor)
 	root.Use(audit.ContextMiddleware)
+	root.Use(auditRefusedMiddleware(d))
 	root.Use(authz.CacheMiddleware)
 	root.Use(nextPathRedirects)
 	root.Use(nextRouteMethods(root))
@@ -188,12 +189,19 @@ func ready(d *app.Deps) http.HandlerFunc {
 			Retrying   int `json:"retrying"`
 			DeadLetter int `json:"deadLetter"`
 		}
+		var siem *audit.SIEMStatus
+		if d.Audit != nil {
+			if status, err := d.Audit.SIEMStatus(ctx); err == nil {
+				siem = &status
+			}
+		}
 		body, _ := json.Marshal(struct {
-			Status   string    `json:"status"`
-			Database string    `json:"database"`
-			Storage  string    `json:"storage"`
-			Jobs     jobCounts `json:"jobs"`
-		}{"ready", "ok", "ok", jobCounts{jobs["queued"], jobs["running"], jobs["retrying"], jobs["dead_letter"]}})
+			Status   string            `json:"status"`
+			Database string            `json:"database"`
+			Storage  string            `json:"storage"`
+			Jobs     jobCounts         `json:"jobs"`
+			SIEM     *audit.SIEMStatus `json:"siem,omitempty"`
+		}{"ready", "ok", "ok", jobCounts{jobs["queued"], jobs["running"], jobs["retrying"], jobs["dead_letter"]}, siem})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(append(body, '\n'))

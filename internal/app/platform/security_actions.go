@@ -418,6 +418,11 @@ func isAuthOrMFAError(err error) bool {
 	return ok && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required")
 }
 
+func (h *handler) writeStateActionError(w http.ResponseWriter, r *http.Request, actor authz.Actor, err error, fallback string) {
+	authz.RecordInBandRefusal(h.auditLogger(), r, actor, err)
+	writeOK(w, stateResult{Error: userFacing(err, fallback)})
+}
+
 func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.UserManage, "")
 	if err != nil {
@@ -425,11 +430,11 @@ func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		writeOK(w, stateResult{Error: userFacing(err, "Could not save MFA requirement")})
+		h.writeStateActionError(w, r, actor, err, "Could not save MFA requirement")
 		return
 	}
 	if err := authz.RefuseImpersonation(r.Context(), actor, "mfa_policy:manage", "change organisation MFA policy"); err != nil {
-		writeOK(w, stateResult{Error: userFacing(err, "Could not save MFA requirement")})
+		h.writeStateActionError(w, r, actor, err, "Could not save MFA requirement")
 		return
 	}
 	state := func() stateResult {
@@ -534,7 +539,7 @@ func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	state := func() stateResult {
@@ -650,7 +655,7 @@ func (h *handler) testJiraConnection(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	state := func() stateResult {
@@ -742,11 +747,11 @@ func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	if err := authz.RefuseImpersonation(r.Context(), actor, "scim_token:create", "create SCIM tokens"); err != nil {
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	state := func() stateResult {
@@ -804,11 +809,11 @@ func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallb
 			httpx.WriteError(w, r, err)
 			return
 		}
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	if err := authz.RefuseImpersonation(r.Context(), actor, "scim_domain:manage", "change verified SCIM domains"); err != nil {
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	state := func() stateResult {
@@ -992,11 +997,11 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	if err := authz.RefuseImpersonation(r.Context(), actor, "sso:configure", "change SSO settings"); err != nil {
-		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		h.writeStateActionError(w, r, actor, err, fallback)
 		return
 	}
 	state := func() stateResult {

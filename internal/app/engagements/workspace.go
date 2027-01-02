@@ -93,21 +93,17 @@ func timePtr(t *db.Time) *time.Time {
 	return &v
 }
 
-// record mirrors the services' direct `tx.insert(auditEvents)`: no request
-// metadata, no redaction pass and no SIEM forwarding (only recordAudit did
-// those). It commits with the surrounding transaction.
-func (s *Service) record(ctx context.Context, e audit.Event) error {
-	e.Metadata = audit.ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
-	metadata := e.Metadata
-	if metadata == nil {
-		metadata = map[string]any{}
+func (s *Service) auditLogger() *audit.Logger {
+	if s.d.Audit != nil {
+		return s.d.Audit
 	}
-	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into audit_events
-(organisation_id, actor_id, action, target_type, target_id, metadata, previous_values, new_values)
-values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		nullable(e.OrganisationID), nullable(e.ActorID), e.Action, e.TargetType, nullable(e.TargetID),
-		jsonValue(metadata), jsonValue(e.PreviousValues), jsonValue(e.NewValues))
-	return err
+	return &audit.Logger{DB: s.d.DB}
+}
+
+// record writes an audit row through the shared audit logger so request
+// metadata, attribution, redaction and SIEM queueing apply uniformly.
+func (s *Service) record(ctx context.Context, e audit.Event) error {
+	return s.auditLogger().Record(ctx, audit.RequestMeta{}, e)
 }
 
 func nullable(s string) any {

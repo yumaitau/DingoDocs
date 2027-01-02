@@ -61,21 +61,19 @@ type auditRow struct {
 }
 
 func insertAudit(ctx context.Context, d *app.Deps, a auditRow) error {
-	a.Metadata = audit.ApplyImpersonation(ctx, &a.ActorID, a.Metadata)
-	meta, _ := json.Marshal(a.Metadata)
-	if a.Metadata == nil {
-		meta = []byte("{}")
+	logger := d.Audit
+	if logger == nil {
+		logger = &audit.Logger{DB: d.DB}
 	}
-	var prev any
-	if a.PreviousValues != nil {
-		b, _ := json.Marshal(a.PreviousValues)
-		prev = string(b)
-	}
-	// audit_events has no RLS; Q(ctx) commits with the surrounding transaction.
-	_, err := d.DB.Q(ctx).Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata, previous_values)
-values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)`,
-		nullable(a.OrganisationID), nullable(a.ActorID), a.Action, a.TargetType, nullable(a.TargetID), string(meta), prev)
-	return err
+	return logger.Record(ctx, audit.RequestMeta{}, audit.Event{
+		OrganisationID: a.OrganisationID,
+		ActorID:        a.ActorID,
+		Action:         a.Action,
+		TargetType:     a.TargetType,
+		TargetID:       a.TargetID,
+		Metadata:       a.Metadata,
+		PreviousValues: a.PreviousValues,
+	})
 }
 
 // assertWritable mirrors assertEngagementWritable.

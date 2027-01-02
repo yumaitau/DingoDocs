@@ -12,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"dingodocs/internal/outbound"
 )
 
 // DevelopmentAuthSecret mirrors DEVELOPMENT_AUTH_SECRET in
@@ -117,6 +119,11 @@ func (c *Config) ValidateForServe() error {
 	}
 	if mode := strings.ToLower(strings.TrimSpace(c.getenv("SIGN_UP_MODE"))); mode != "" && mode != "open" && mode != "invite" && mode != "closed" {
 		return errors.New("SIGN_UP_MODE must be open, invite or closed")
+	}
+	if siemURL := strings.TrimSpace(c.getenv("SIEM_WEBHOOK_URL")); siemURL != "" {
+		if _, err := outbound.AssertOperatorHTTPURL(siemURL, !c.Production); err != nil {
+			return fmt.Errorf("SIEM_WEBHOOK_URL is invalid: %w", err)
+		}
 	}
 	if c.AuthSecret == "" {
 		return errors.New("BETTER_AUTH_SECRET must be set to a unique high-entropy value in production")

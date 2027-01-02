@@ -830,6 +830,7 @@ func (h *handlers) importOrganisationBundleAction(w http.ResponseWriter, r *http
 			httpx.WriteError(w, r, err)
 			return
 		}
+		authz.RecordInBandRefusal(h.d.Audit, r, actor, err)
 		httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Data: OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}})
 		return
 	}

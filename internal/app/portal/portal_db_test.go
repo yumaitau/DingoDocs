@@ -1110,24 +1110,36 @@ from retest_attempts ra join findings f on f.id = ra.finding_id where ra.id = $1
 	})
 }
 
-func TestPortalAuditRowsAreDirectInserts(t *testing.T) {
+func TestPortalAuditRowsUseUnifiedWriter(t *testing.T) {
 	f := setup(t)
 	ids := f.ids
-	// A SIEM URL that would fail if contacted: direct inserts must not forward.
+	// Unified writer queues into siem_deliveries in the same transaction without
+	// making synchronous HTTP calls, preserves safe identifier keys (jiraKey),
+	// and fills request metadata from context.
 	f.d.Audit = &audit.Logger{DB: f.d.DB, SIEMWebhookURL: "https://siem.invalid/hook"}
-	if err := f.in(f.client, func(ctx context.Context) error {
+	reqCtx := audit.WithRequestMeta(f.ctx, audit.RequestMeta{
+		IPAddress: "203.0.113.55",
+		UserAgent: "PortalTest/1.0",
+		RequestID: "req-portal-jira-1",
+	})
+	if err := f.d.Auth.RunInOrganisation(reqCtx, f.client, func(ctx context.Context) error {
 		return f.svc.recordJiraIssue(ctx, actorOf(f.client), jiraFinding{ID: ids["findingVisible"]}, "SEC-42")
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var auditID string
 	var metadata, provenance []byte
 	var ip, ua, rid *string
-	if err := f.d.DB.System().QueryRow(f.ctx, `select metadata, ip_address, user_agent, request_id from audit_events
-where organisation_id = $1 and action = 'integration.jira.issue_created'`, ids["orgA"]).Scan(&metadata, &ip, &ua, &rid); err != nil {
+	if err := f.d.DB.System().QueryRow(f.ctx, `select id, metadata, ip_address, user_agent, request_id from audit_events
+where organisation_id = $1 and action = 'integration.jira.issue_created'`, ids["orgA"]).Scan(&auditID, &metadata, &ip, &ua, &rid); err != nil {
 		t.Fatal(err)
 	}
-	if string(metadata) != `{"jiraKey": "SEC-42"}` || ip != nil || ua != nil || rid != nil {
+	if string(metadata) != `{"jiraKey": "SEC-42"}` || ip == nil || *ip != "203.0.113.55" || ua == nil || *ua != "PortalTest/1.0" || rid == nil || *rid != "req-portal-jira-1" {
 		t.Fatalf("metadata = %s ip=%v ua=%v rid=%v", metadata, ip, ua, rid)
+	}
+	var queued int
+	if err := f.d.DB.System().QueryRow(f.ctx, `select count(*) from siem_deliveries where audit_event_id = $1 and status = 'queued'`, auditID).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("siem_deliveries queued = %d, err = %v", queued, err)
 	}
 	_ = f.d.DB.System().QueryRow(f.ctx, `select source_provenance from findings where id = $1`, ids["findingVisible"]).Scan(&provenance)
 	if !strings.Contains(string(provenance), `"jiraKey": "SEC-42"`) {

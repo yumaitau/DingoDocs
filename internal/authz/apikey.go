@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
 
@@ -111,17 +112,17 @@ func AuthenticateAPIKey(ctx context.Context, d *db.DB, r *http.Request, required
 	// hash before any organisation is known (system path, as in TS).
 	q := d.System()
 	var (
-		id, orgID, kind                               string
-		scopes                                        []string
-		userID, createdBy, serviceAccountID, saRecord *string
-		serviceDisabledAt                             *time.Time
+		id, orgID, kind, keyPrefix, keyName                   string
+		scopes                                                []string
+		userID, createdBy, serviceAccountID, saRecord, saName *string
+		serviceDisabledAt                                     *time.Time
 	)
-	err := q.QueryRow(ctx, `select k.id, k.organisation_id, k.kind, k.scopes, k.user_id, k.created_by, k.service_account_id, sa.id, sa.disabled_at
+	err := q.QueryRow(ctx, `select k.id, k.organisation_id, k.kind, k.key_prefix, k.name, k.scopes, k.user_id, k.created_by, k.service_account_id, sa.id, sa.name, sa.disabled_at
 from api_keys k
 join organisations o on o.id = k.organisation_id
 left join service_accounts sa on sa.id = k.service_account_id and sa.organisation_id = k.organisation_id
 where k.key_hash = $1 and o.deleted_at is null and k.revoked_at is null and (k.expires_at is null or k.expires_at > now())
-limit 1`, tokenHash).Scan(&id, &orgID, &kind, &scopes, &userID, &createdBy, &serviceAccountID, &saRecord, &serviceDisabledAt)
+limit 1`, tokenHash).Scan(&id, &orgID, &kind, &keyPrefix, &keyName, &scopes, &userID, &createdBy, &serviceAccountID, &saRecord, &saName, &serviceDisabledAt)
 	if db.IsNoRows(err) {
 		return nil, apperr.APIAuth("API key is invalid or expired", 401, "")
 	}
@@ -131,7 +132,38 @@ limit 1`, tokenHash).Scan(&id, &orgID, &kind, &scopes, &userID, &createdBy, &ser
 	if !validAPIKeyPrincipal(kind, userID, serviceAccountID, saRecord, serviceDisabledAt) {
 		return nil, apperr.APIAuth("API key is invalid or expired", 401, "")
 	}
-	actor := &Actor{OrganisationID: orgID, APIKeyID: id, Scopes: scopes}
+	actor := &Actor{
+		OrganisationID: orgID,
+		APIKeyID:       id,
+		APIKeyKind:     kind,
+		APIKeyPrefix:   keyPrefix,
+		APIKeyName:     keyName,
+		Scopes:         scopes,
+	}
+	if saName != nil {
+		actor.ServiceAccountName = *saName
+	}
+	switch kind {
+	case "personal":
+		actor.UserID = *userID
+	case "service":
+		actor.ServiceAccountID = *serviceAccountID
+		if createdBy != nil {
+			actor.UserID = *createdBy
+		}
+	}
+	audit.SetPrincipal(ctx, audit.Principal{
+		OrganisationID:   orgID,
+		ActorID:          actor.UserID,
+		ServiceAccountID: actor.ServiceAccountID,
+	})
+	audit.SetAPIKey(ctx, audit.APIKeyAttribution{
+		APIKeyID:           actor.APIKeyID,
+		APIKeyKind:         actor.APIKeyKind,
+		APIKeyPrefix:       actor.APIKeyPrefix,
+		ServiceAccountID:   actor.ServiceAccountID,
+		ServiceAccountName: actor.ServiceAccountName,
+	})
 	if kind == "personal" {
 		var role string
 		var banned bool
@@ -165,15 +197,6 @@ where id = $1 and organisation_id = $2 and revoked_at is null and (expires_at is
 	}
 	if tag.RowsAffected() == 0 {
 		return nil, apperr.APIAuth("API key is invalid or expired", 401, "")
-	}
-	switch kind {
-	case "personal":
-		actor.UserID = *userID
-	case "service":
-		actor.ServiceAccountID = *serviceAccountID
-		if createdBy != nil {
-			actor.UserID = *createdBy
-		}
 	}
 	return actor, nil
 }

@@ -20,9 +20,6 @@ func jsonMarshal(v any) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// auditRow is a raw audit_events insert, mirroring the services that wrote
-// `db.insert(auditEvents)` directly (saml-sso, scim, domain-verification):
-// no redaction and no SIEM forwarding, exactly like TS.
 type auditRow struct {
 	OrganisationID string
 	ActorID        string
@@ -42,20 +39,24 @@ func nullable(s string) any {
 	return s
 }
 
-func insertAudit(ctx context.Context, q db.Querier, row auditRow) error {
-	row.Metadata = audit.ApplyImpersonation(ctx, &row.ActorID, row.Metadata)
-	metadata := row.Metadata
-	if metadata == nil {
-		metadata = map[string]any{}
+func loggerOrFallback(logger *audit.Logger, database *db.DB) *audit.Logger {
+	if logger != nil {
+		return logger
 	}
-	b, err := jsonMarshal(metadata)
-	if err != nil {
-		return err
-	}
-	_, err = q.Exec(ctx, `insert into audit_events
-(organisation_id, actor_id, action, target_type, target_id, ip_address, user_agent, request_id, metadata)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		nullable(row.OrganisationID), nullable(row.ActorID), row.Action, row.TargetType, nullable(row.TargetID),
-		nullable(row.IPAddress), nullable(row.UserAgent), nullable(row.RequestID), b)
-	return err
+	return &audit.Logger{DB: database}
+}
+
+func insertAudit(ctx context.Context, logger *audit.Logger, database *db.DB, row auditRow) error {
+	return loggerOrFallback(logger, database).Record(ctx, audit.RequestMeta{
+		IPAddress: row.IPAddress,
+		UserAgent: row.UserAgent,
+		RequestID: row.RequestID,
+	}, audit.Event{
+		OrganisationID: row.OrganisationID,
+		ActorID:        row.ActorID,
+		Action:         row.Action,
+		TargetType:     row.TargetType,
+		TargetID:       row.TargetID,
+		Metadata:       row.Metadata,
+	})
 }

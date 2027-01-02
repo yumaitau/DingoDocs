@@ -378,15 +378,24 @@ values ($1, 'evidence.scan', $2, $3)`, a.OrganisationID, payload, "evidence.scan
 			return err
 		}
 		auditActorID := a.UserID
-		auditMeta := audit.ApplyImpersonation(ctx, &auditActorID, map[string]any{"engagementId": in.EngagementID, "classification": in.Classification,
-			"sha256": stored.SHA256, "version": version})
-		var auditActor any = uploadedBy
-		if auditActorID != "" {
-			auditActor = auditActorID
+		if auditActorID == "" {
+			if s, ok := uploadedBy.(string); ok {
+				auditActorID = s
+			}
 		}
-		metadata, _ := json.Marshal(auditMeta)
-		if _, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,'evidence.uploaded','evidence',$3,$4)`, a.OrganisationID, auditActor, row.ID, metadata); err != nil {
+		if err := s.auditLogger().Record(ctx, audit.RequestMeta{}, audit.Event{
+			OrganisationID: a.OrganisationID,
+			ActorID:        auditActorID,
+			Action:         "evidence.uploaded",
+			TargetType:     "evidence",
+			TargetID:       row.ID,
+			Metadata: map[string]any{
+				"engagementId":   in.EngagementID,
+				"classification": in.Classification,
+				"sha256":         stored.SHA256,
+				"version":        version,
+			},
+		}); err != nil {
 			return err
 		}
 		if onStored != nil {
@@ -561,16 +570,25 @@ where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.del
 
 // AuditDownload mirrors auditEvidenceDownload.
 func (s *EvidenceService) AuditDownload(ctx context.Context, a EvidenceActor, row Evidence, action string) error {
-	actorID := a.UserID
-	meta := audit.ApplyImpersonation(ctx, &actorID, map[string]any{"engagementId": row.EngagementID, "classification": row.Classification, "version": row.Version})
-	metadata, _ := json.Marshal(meta)
-	var actor any
-	if actorID != "" {
-		actor = actorID
+	return s.auditLogger().Record(ctx, audit.RequestMeta{}, audit.Event{
+		OrganisationID: a.OrganisationID,
+		ActorID:        a.UserID,
+		Action:         action,
+		TargetType:     "evidence",
+		TargetID:       row.ID,
+		Metadata: map[string]any{
+			"engagementId":   row.EngagementID,
+			"classification": row.Classification,
+			"version":        row.Version,
+		},
+	})
+}
+
+func (s *EvidenceService) auditLogger() *audit.Logger {
+	if s.d.Audit != nil {
+		return s.d.Audit
 	}
-	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, actor, action, row.ID, metadata)
-	return err
+	return &audit.Logger{DB: s.d.DB}
 }
 
 // evidenceVisibilitySQL returns the SQL predicates restricting evidence rows to
@@ -736,12 +754,14 @@ values ($1,$2,$3,$4,$5)`, a.OrganisationID, source.ID, row.ID, a.UserID, data); 
 		for i, op := range ops {
 			types[i] = op.Type
 		}
-		auditActorID := a.UserID
-		meta := audit.ApplyImpersonation(ctx, &auditActorID, map[string]any{"sourceEvidenceId": source.ID, "operationTypes": types})
-		metadata, _ := json.Marshal(meta)
-		_, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID, auditActorID, row.ID, metadata)
-		return err
+		return s.auditLogger().Record(ctx, audit.RequestMeta{}, audit.Event{
+			OrganisationID: a.OrganisationID,
+			ActorID:        a.UserID,
+			Action:         "evidence.annotation.created",
+			TargetType:     "evidence",
+			TargetID:       row.ID,
+			Metadata:       map[string]any{"sourceEvidenceId": source.ID, "operationTypes": types},
+		})
 	})
 	return derived, err
 }
@@ -847,9 +867,12 @@ where id = $4 and organisation_id = $5 and deleted_at is null`,
 		if result.Signature != nil {
 			meta["signature"] = *result.Signature
 		}
-		metaJSON, _ := json.Marshal(meta)
-		_, err = tx.Exec(ctx, `insert into audit_events (organisation_id, action, target_type, target_id, metadata)
-values ($1,'evidence.quarantined','evidence',$2,$3)`, row.OrganisationID, row.ID, metaJSON)
-		return err
+		return s.auditLogger().Record(ctx, audit.RequestMeta{}, audit.Event{
+			OrganisationID: row.OrganisationID,
+			Action:         "evidence.quarantined",
+			TargetType:     "evidence",
+			TargetID:       row.ID,
+			Metadata:       meta,
+		})
 	})
 }

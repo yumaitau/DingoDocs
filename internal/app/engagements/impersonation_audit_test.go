@@ -31,7 +31,7 @@ values ($1, $2, $3, 'standard')`, org, engID, contactID)
 		ImpersonatedUserID: ownerID,
 	})
 	if err := e.db.WithTenant(impCtx, org, func(ctx context.Context) error {
-		return revokeContactAccess(ctx, e.db.Q(ctx), authz.Actor{OrganisationID: org, UserID: ownerID}, contactID)
+		return (&handlers{d: e.deps, s: e.svc}).revokeContactAccess(ctx, e.db.Q(ctx), authz.Actor{OrganisationID: org, UserID: ownerID}, contactID)
 	}); err != nil {
 		t.Fatal(err)
 	}

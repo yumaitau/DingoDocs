@@ -215,11 +215,14 @@ func (c *rc) currentSession() (*session.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if res != nil && res.Session.ImpersonatedBy != nil && *res.Session.ImpersonatedBy != "" {
-		audit.SetImpersonation(c.ctx, audit.Impersonation{
-			ImpersonatedBy:     *res.Session.ImpersonatedBy,
-			ImpersonatedUserID: res.User.ID,
-		})
+	if res != nil {
+		audit.SetPrincipal(c.ctx, audit.Principal{ActorID: res.User.ID})
+		if res.Session.ImpersonatedBy != nil && *res.Session.ImpersonatedBy != "" {
+			audit.SetImpersonation(c.ctx, audit.Impersonation{
+				ImpersonatedBy:     *res.Session.ImpersonatedBy,
+				ImpersonatedUserID: res.User.ID,
+			})
+		}
 	}
 	c.sessionLoaded, c.session = true, res
 	return res, nil
@@ -372,9 +375,7 @@ func runAfterResponse(w http.ResponseWriter, after []func()) {
 	if len(after) == 0 {
 		return
 	}
-	if flusher, ok := w.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	_ = http.NewResponseController(w).Flush()
 	for _, fn := range after {
 		fn()
 	}

@@ -25,7 +25,12 @@ const Instructions = "DingoDocs MCP is a facade over the tenant-scoped REST API.
 type Principal struct{ Scopes []string }
 
 // Options mirrors the handleMcpJsonRpc options.
-type Options struct{ AllowFilePath bool }
+type Options struct {
+	AllowFilePath bool
+	// OnRefusal is invoked when an authenticated MCP tool call is rejected for
+	// missing scopes or a forbidden agent workflow transition.
+	OnRefusal func(ctx context.Context, tool, reason string)
+}
 
 // ErrNullRequest is the TypeError TS throws reading `request.id` of a JSON
 // `null` body; the route maps it to a 500 envelope.
@@ -111,7 +116,11 @@ func Handle(ctx context.Context, request any, api API, principal Principal, opts
 
 func callTool(ctx context.Context, tool *Tool, params any, api API, principal Principal, opts Options) *jsonv.Object {
 	if missing := hasScopes(principal.Scopes, tool.RequiredScopes); len(missing) > 0 {
-		return TextResult("API key does not grant "+strings.Join(missing, ", "), true)
+		reason := "API key does not grant " + strings.Join(missing, ", ")
+		if opts.OnRefusal != nil {
+			opts.OnRefusal(ctx, tool.Name, reason)
+		}
+		return TextResult(reason, true)
 	}
 	var rawArgs any = &jsonv.Object{}
 	if args, ok := prop(params, "arguments"); ok && jsonv.Truthy(args) {
@@ -126,6 +135,9 @@ func callTool(ctx context.Context, tool *Tool, params any, api API, principal Pr
 	}
 	status, _ := prop(rawArgs, "status")
 	if err := AssertAgentTransitionTarget(tool.Name, status); err != nil {
+		if opts.OnRefusal != nil {
+			opts.OnRefusal(ctx, tool.Name, err.Error())
+		}
 		return TextResult(err.Error(), true)
 	}
 	parsed, issues := tool.InputSchema.Parse(rawArgs)
