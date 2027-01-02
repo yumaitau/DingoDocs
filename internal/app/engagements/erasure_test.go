@@ -93,6 +93,7 @@ func TestClientErasure(t *testing.T) {
 	if r := run(""); r.Status != "preview" || r.Jobs != 1 || r.LocalFiles != 3 || r.Versions != 1 {
 		t.Fatalf("preview: %+v", r)
 	}
+	e.exec(`insert into background_jobs(organisation_id,type,payload,idempotency_key) values($1,'retention.process','{}',$2)`, org, "retention.process:"+org)
 	done := run(confirm)
 	if done.Status != "completed" || run("").Status != "completed" {
 		t.Fatalf("receipt: %+v", done)
@@ -103,10 +104,15 @@ func TestClientErasure(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, unrelated)); err != nil {
 		t.Fatal(err)
 	}
-	for table, want := range map[string]int32{"ai_assist_runs": 1, "saved_views": 1, "clients": 1, "engagements": 1, "evidence": 0, "reports": 0, "report_versions": 0, "comments": 0, "notifications": 0, "background_jobs": 1} {
+	for table, want := range map[string]int32{"ai_assist_runs": 1, "saved_views": 1, "clients": 1, "engagements": 1, "evidence": 0, "reports": 0, "report_versions": 0, "comments": 0, "notifications": 0} {
 		if n := e.scalar("select count(*)::int from "+table+" where organisation_id=$1", org); n != want {
 			t.Errorf("%s count %v, want %d", table, n, want)
 		}
+	}
+	// The daily schedule, which the jobs tests run on the same database, adds a
+	// keyed job for every organisation. Only the two jobs from above count.
+	if left := e.scalar("select coalesce(string_agg(type, ','), '') from background_jobs where organisation_id=$1 and idempotency_key is null", org); left != "retention.process" {
+		t.Errorf("jobs left: %v, want only retention.process", left)
 	}
 }
 
