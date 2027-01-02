@@ -95,7 +95,8 @@ export function fetchSession(): Promise<AppSession | null> {
         const response = await fetch("/api/auth/sign-out", {
           method: "POST",
           headers: { "content-type": "application/json", [ACTION_HEADER]: "1" },
-          body: JSON.stringify({ disableRedirect: true }),
+          // Another tab may have signed in again in the meantime.
+          body: JSON.stringify({ disableRedirect: true, sessionId: pending }),
         });
         if (response.ok) forgetSignOut();
         return null;

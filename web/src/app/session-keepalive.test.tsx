@@ -65,6 +65,10 @@ function fakeServer({
     idle,
     signOuts: 0,
     offline: false,
+    /** The body of the last sign-out. */
+    signOutBody: undefined as unknown,
+    /** Holds answers about the session back until the test lets them go. */
+    hold: undefined as Promise<void> | undefined,
     /** Requests that stay open until the test answers them. */
     pending: [] as Array<(response: Response) => void>,
     alive: () => Date.now() < server.expiresAt,
@@ -80,6 +84,7 @@ function fakeServer({
     if (server.offline) return Promise.reject(new TypeError("Failed to fetch"));
     if (url === "/api/auth/sign-out") {
       server.signOuts += 1;
+      server.signOutBody = JSON.parse(String(init?.body ?? "null"));
       server.expiresAt = 0;
       return Promise.resolve(Response.json({ success: true }));
     }
@@ -100,27 +105,28 @@ function fakeServer({
       return new Promise<Response>((resolve) => server.pending.push(resolve));
     if (url !== "/api/app/session")
       return Promise.resolve(Response.json({ ok: true }));
-    return Promise.resolve(
-      Response.json({
-        user: { id: server.user, name: "Sam", email: "sam@example.com" },
-        revoked: server.revoked || undefined,
-        session: {
-          id: "s1",
-          createdAt: new Date(server.createdAt + skew).toISOString(),
-          expiresAt: new Date(server.expiresAt + skew).toISOString(),
-          expiresInSeconds: Math.floor((server.expiresAt - now) / SECOND),
-          absoluteExpiresInSeconds: Math.floor((endsAt - now) / SECOND),
-        },
-        organisation: null,
-        isClient: false,
-        mfa: { inScope: false, satisfied: true, blocked: false },
-        sessionLimits: {
-          idleSeconds: server.idle / SECOND,
-          absoluteSeconds: absolute / SECOND,
-          source: "configured",
-        },
-      }),
-    );
+    const answer = Response.json({
+      user: { id: server.user, name: "Sam", email: "sam@example.com" },
+      revoked: server.revoked || undefined,
+      session: {
+        id: "s1",
+        createdAt: new Date(server.createdAt + skew).toISOString(),
+        expiresAt: new Date(server.expiresAt + skew).toISOString(),
+        expiresInSeconds: Math.floor((server.expiresAt - now) / SECOND),
+        absoluteExpiresInSeconds: Math.floor((endsAt - now) / SECOND),
+      },
+      organisation: null,
+      isClient: false,
+      mfa: { inScope: false, satisfied: true, blocked: false },
+      sessionLimits: {
+        idleSeconds: server.idle / SECOND,
+        absoluteSeconds: absolute / SECOND,
+        source: "configured",
+      },
+    });
+    return server.hold
+      ? server.hold.then(() => answer)
+      : Promise.resolve(answer);
   });
   vi.stubGlobal("fetch", fetchMock);
   return server;
@@ -500,6 +506,22 @@ describe("signing out", () => {
     expect(server.signOuts).toBe(0);
   });
 
+  it("leaves also when an earlier answer arrives after the sign-out", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await typeNotes("Half a sentence");
+    let release!: () => void;
+    server.hold = new Promise((resolve) => (release = resolve));
+    const asked = server.pings.length + server.looks.length;
+    await pass(3 * MINUTE + 5 * SECOND);
+    expect(server.pings.length + server.looks.length).toBeGreaterThan(asked);
+    announceSignOut();
+    await act(async () => release());
+    await pass(0);
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in");
+  });
+
   it("does not open a page again that closed while offline", async () => {
     const server = fakeServer({ idle: IDLE });
     await renderGuarded(<Notes />);
@@ -516,6 +538,7 @@ describe("signing out", () => {
     await pass(0);
     expect(screen.queryByText("Report")).toBeNull();
     expect(server.signOuts).toBe(1);
+    expect(server.signOutBody).toMatchObject({ sessionId: "s1" });
   });
 
   it("opens the page of a later sign-in", async () => {

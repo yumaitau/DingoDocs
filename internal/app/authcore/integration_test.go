@@ -540,7 +540,16 @@ func TestSignInSessionAndSignOut(t *testing.T) {
 	if succeeded != 1 {
 		t.Fatal("authentication.succeeded audit", succeeded)
 	}
-	o := c.do("POST", "/api/auth/sign-out", map[string]any{}, nil)
+	// A late sign-out of an earlier session leaves this one alone.
+	late := c.do("POST", "/api/auth/sign-out", map[string]any{"sessionId": "00000000-0000-4000-8000-000000000001"}, nil)
+	if late.status != 200 || len(late.header.Values("Set-Cookie")) != 0 || h.sessionCount(id) != 1 {
+		t.Fatalf("late sign-out of another session: %d %v, %d sessions left", late.status, late.header.Values("Set-Cookie"), h.sessionCount(id))
+	}
+	var own string
+	if err := h.pool.QueryRow(context.Background(), `select id::text from sessions where user_id = $1`, id).Scan(&own); err != nil {
+		t.Fatal(err)
+	}
+	o := c.do("POST", "/api/auth/sign-out", map[string]any{"sessionId": own}, nil)
 	if o.status != 200 || o.body["success"] != true || h.sessionCount(id) != 0 {
 		t.Fatalf("sign-out %d %s", o.status, o.raw)
 	}

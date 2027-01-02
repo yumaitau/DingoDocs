@@ -433,12 +433,24 @@ func (e *Engine) signOut(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A page that catches up on an earlier sign-out names the session it means.
+	// A later sign-in in the same browser stays.
+	only, _, err := c.str("sessionId", false)
+	if err != nil {
+		return nil, err
+	}
 	var current *sessionRow
 	token, ok := c.signedCookie(e.names.SessionToken)
 	if ok {
 		if current, err = e.findSessionByToken(c.ctx, token); err != nil {
 			logx.Error("auth.sign_out.read_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
+			if only != "" {
+				return nil, err
+			}
 			current = nil
+		}
+		if only != "" && current != nil && current.ID != only {
+			return signOutResponse{Success: true}, nil
 		}
 		if err := e.deleteSession(c.ctx, c.r, token); err != nil {
 			logx.Error("auth.sign_out.delete_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})

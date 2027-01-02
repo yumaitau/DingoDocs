@@ -181,7 +181,10 @@ func TestApplyClientReportPreferences(t *testing.T) {
 	}
 	emptySize := json.RawMessage(`{"typography":{"pageSize":""}}`)
 	out, changed = ApplyClientReportPreferences(emptySize, map[string]any{"pageSize": "LETTER"})
-	_ = json.Unmarshal(out, &parsed)
+	parsed.Typography.PageSize = "" // not the one of the case before
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
 	if !changed || parsed.Typography.PageSize != "LETTER" {
 		t.Fatalf("empty-string pageSize: changed=%v out=%s", changed, string(out))
 	}

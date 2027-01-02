@@ -395,6 +395,13 @@ export function useIdleLock(
           followRecord();
           return;
         }
+        // Another tab signed out while this request was on its way. The answer
+        // is older than that and must not hide it.
+        const known = readRecord();
+        if (known.state === "signed-out" && known.session === newSession) {
+          followRecord();
+          return;
+        }
         const expiresIn = current?.session?.expiresInSeconds;
         const endsIn = current?.session?.absoluteExpiresInSeconds;
         const serverIdle =

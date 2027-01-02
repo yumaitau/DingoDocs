@@ -285,7 +285,12 @@ func TestSIEMDeliversOrganisationsInTurn(t *testing.T) {
 		}
 	}
 	// The quiet organisation's event, and one without an organisation, are the
-	// newest of all.
+	// newest of all. The latter belongs to nobody's clean-up.
+	t.Cleanup(func() {
+		if _, err := o.logger.DB.Pool.Exec(context.Background(), `delete from siem_deliveries where organisation_id is null and payload->>'action' = 'late.test'`); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, org := range []string{quiet, ""} {
 		if err := o.logger.Record(ctx, RequestMeta{}, Event{OrganisationID: org, Action: "late.test", TargetType: "t"}); err != nil {
 			t.Fatal(err)
