@@ -598,19 +598,60 @@ describe("SecurityControls", () => {
     }
   });
 
-  it("hides organisation creation on OnboardingPage when restricted to platform administrators", async () => {
+  it("surfaces loading, error retry, and sign-out rejection recovery on restricted OnboardingPage", async () => {
+    let phase: "loading" | "error" | "restricted" = "loading";
+    let resolvePending!: (res: Response) => void;
+    let signOutCalls = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({ redirect: null, canCreateOrganisation: false }),
-            {
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url.endsWith("/api/app/authcore/onboarding")) {
+          if (phase === "loading") {
+            return new Promise<Response>((resolve) => {
+              resolvePending = resolve;
+            });
+          }
+          if (phase === "error") {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({ error: { message: "Temporary outage" } }),
+                {
+                  status: 503,
+                  headers: { "content-type": "application/json" },
+                },
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ redirect: null, canCreateOrganisation: false }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            ),
+          );
+        }
+        if (url.endsWith("/api/auth/sign-out")) {
+          signOutCalls++;
+          if (signOutCalls === 1) {
+            return Promise.reject(new TypeError("network down"));
+          }
+          return Promise.resolve(
+            new Response(JSON.stringify({ success: true }), {
               status: 200,
               headers: { "content-type": "application/json" },
-            },
-          ),
-      ),
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
     );
     try {
       render(
@@ -620,22 +661,59 @@ describe("SecurityControls", () => {
           }
         >
           <MemoryRouter initialEntries={["/onboarding"]}>
-            <OnboardingPage />
+            <Routes>
+              <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="/sign-in" element={<div>Sign in screen</div>} />
+            </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
       );
+
+      expect(
+        screen.getByRole("heading", { name: "Checking your account…" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Create organisation" }),
+      ).not.toBeInTheDocument();
+
+      phase = "error";
+      resolvePending(
+        new Response(
+          JSON.stringify({ error: { message: "Temporary outage" } }),
+          {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          },
+        ),
+      );
+      expect(
+        await screen.findByRole("heading", {
+          name: "Could not load onboarding status",
+        }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Create organisation" }),
+      ).not.toBeInTheDocument();
+
+      phase = "restricted";
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(
         await screen.findByRole("heading", {
           name: "No active organisation membership",
         }),
       ).toBeVisible();
+
+      const signOutBtn = screen.getByRole("button", { name: "Sign out" });
+      fireEvent.click(signOutBtn);
+      await waitFor(() => expect(signOutCalls).toBe(1));
+      await waitFor(() => expect(signOutBtn).not.toBeDisabled());
       expect(
-        screen.getByText(/Only a platform administrator can create/i),
+        await screen.findByText("Could not sign you out. Try again."),
       ).toBeVisible();
-      expect(
-        screen.queryByRole("button", { name: "Create organisation" }),
-      ).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+      fireEvent.click(signOutBtn);
+      await waitFor(() => expect(signOutCalls).toBe(2));
+      expect(await screen.findByText("Sign in screen")).toBeVisible();
     } finally {
       vi.unstubAllGlobals();
     }

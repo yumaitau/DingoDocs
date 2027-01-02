@@ -40,8 +40,9 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 1. Temporarily ensure `SIGN_UP_MODE=open` (or pre-configured Entra/OIDC SSO) only during the 15-minute bootstrap window.
 2. Register **two** separate platform administrator accounts (for break-glass redundancy and separation of duties during peer review/QA) and enrol **TOTP MFA** on both immediately.
 3. Capture both platform administrator user UUIDs from PostgreSQL (`SELECT id, email FROM users;`) and add them comma-separated to `BETTER_AUTH_ADMIN_USER_IDS`.
-4. Lock account creation by setting **`SIGN_UP_MODE=invite`** (for mixed internal + invited client portal users) or **`SIGN_UP_MODE=closed`** (for SSO/SCIM-only enclaves) and confirm `REQUIRE_EMAIL_VERIFICATION=true` (when SMTP is active).
-5. Restart / roll out the updated configuration so all pods load the locked `SIGN_UP_MODE`.
+4. Have each administrator create or join an organisation so both hold an active organisation membership (in-app notifications are delivered to active organisation memberships; email alerts also require SMTP/SES).
+5. Lock account creation by setting **`SIGN_UP_MODE=invite`** (for mixed internal + invited client portal users) or **`SIGN_UP_MODE=closed`** (for SSO/SCIM-only enclaves) and confirm `REQUIRE_EMAIL_VERIFICATION=true` (when SMTP is active).
+6. Restart / roll out the updated configuration so all pods load the locked `SIGN_UP_MODE`.
 
 ### Verification
 

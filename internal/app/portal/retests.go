@@ -908,17 +908,41 @@ func scanGrant(row interface{ Scan(...any) error }) (Grant, error) {
 	return g, err
 }
 
+func portalAccessRank(level string) int {
+	switch level {
+	case "read_only":
+		return 1
+	case "standard":
+		return 2
+	case "administrator":
+		return 3
+	default:
+		return 0
+	}
+}
+
 // GrantAccess mirrors grantPortalAccess.
 func (s *Service) GrantAccess(ctx context.Context, a Actor, engagementID, contactID, accessLevel string) (Grant, error) {
-	if err := authz.RefuseImpersonation(ctx, authz.Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ImpersonatedBy: a.ImpersonatedBy}, "portal:grant_access", "grant client portal access"); err != nil {
-		return Grant{}, err
-	}
 	var g Grant
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
+		var existingLevel string
+		err := q.QueryRow(ctx, `select access_level from engagement_contacts
+where engagement_id = $1 and contact_id = $2 and organisation_id = $3
+limit 1 for update`, engagementID, contactID, a.OrganisationID).Scan(&existingLevel)
+		hasExisting := err == nil
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		isReduction := hasExisting && portalAccessRank(accessLevel) > 0 && portalAccessRank(accessLevel) <= portalAccessRank(existingLevel)
+		if !isReduction {
+			if err := authz.RefuseImpersonation(ctx, authz.Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ImpersonatedBy: a.ImpersonatedBy}, "portal:grant_access", "grant client portal access"); err != nil {
+				return err
+			}
+		}
 		var clientID, engStatus string
 		var archivedAt *time.Time
-		err := q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
+		err = q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null
 limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&clientID, &engStatus, &archivedAt)

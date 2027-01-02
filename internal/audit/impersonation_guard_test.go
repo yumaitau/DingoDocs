@@ -127,18 +127,21 @@ type auditOp struct {
 	pos      token.Pos
 	line     int
 	isHelper bool
+	closure  *ast.BlockStmt
 	detail   string
 }
 
-// inspectAuditInserts inspects a function body and any nested closures so each
-// INSERT INTO audit_events (or CopyFrom into audit_events) is matched against
-// a preceding ApplyImpersonation / ApplyImpersonationAny call.
+// inspectAuditInserts inspects a function body and any nested closures in
+// source order so each INSERT INTO audit_events (or CopyFrom into audit_events)
+// is matched against a preceding ApplyImpersonation / ApplyImpersonationAny
+// call, consuming helper budget across sibling closures as well.
 func inspectAuditInserts(fset *token.FileSet, rel, funcName string, body *ast.BlockStmt, seenAllow map[string]bool, checked *int) []string {
 	var violations []string
-	var walk func(block *ast.BlockStmt, inheritedBudget int)
-	walk = func(block *ast.BlockStmt, inheritedBudget int) {
+	key := rel + ":" + funcName
+	_, allowed := nonRequestAuditInserts[key]
+	var walk func(block *ast.BlockStmt, inheritedBudget int) int
+	walk = func(block *ast.BlockStmt, inheritedBudget int) int {
 		var ops []auditOp
-		var nested []*ast.BlockStmt
 
 		ast.Inspect(block, func(n ast.Node) bool {
 			if n == nil || n == block {
@@ -146,7 +149,7 @@ func inspectAuditInserts(fset *token.FileSet, rel, funcName string, body *ast.Bl
 			}
 			if lit, ok := n.(*ast.FuncLit); ok {
 				if lit.Body != nil {
-					nested = append(nested, lit.Body)
+					ops = append(ops, auditOp{pos: lit.Pos(), line: fset.Position(lit.Pos()).Line, closure: lit.Body})
 				}
 				return false
 			}
@@ -178,9 +181,11 @@ func inspectAuditInserts(fset *token.FileSet, rel, funcName string, body *ast.Bl
 		})
 
 		budget := inheritedBudget
-		key := rel + ":" + funcName
-		_, allowed := nonRequestAuditInserts[key]
 		for _, op := range ops {
+			if op.closure != nil {
+				budget = walk(op.closure, budget)
+				continue
+			}
 			if op.isHelper {
 				budget++
 				continue
@@ -196,10 +201,7 @@ func inspectAuditInserts(fset *token.FileSet, rel, funcName string, body *ast.Bl
 				budget--
 			}
 		}
-
-		for _, child := range nested {
-			walk(child, budget)
-		}
+		return budget
 	}
 	walk(body, 0)
 	return violations
@@ -324,6 +326,42 @@ func bad(ctx any, q any, actor string) {
 	audit.ApplyImpersonation(ctx, &actor, nil)
 }`,
 			wantFail: true,
+		},
+		{
+			name: "closure insert before later helper fails",
+			src: `package p
+func bad(ctx any, q any, actor string) {
+	func() {
+		q.Exec(ctx, "insert into audit_events (action) values ($1)", "x")
+	}()
+	audit.ApplyImpersonation(ctx, &actor, nil)
+}`,
+			wantFail: true,
+		},
+		{
+			name: "two sibling closures with one parent helper fails",
+			src: `package p
+func bad(ctx any, q any, actor string) {
+	audit.ApplyImpersonation(ctx, &actor, nil)
+	func() {
+		q.Exec(ctx, "insert into audit_events (action) values ($1)", "first")
+	}()
+	func() {
+		q.Exec(ctx, "insert into audit_events (action) values ($1)", "second")
+	}()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "helper before single transaction closure passes",
+			src: `package p
+func good(ctx any, q any, actor string) {
+	audit.ApplyImpersonation(ctx, &actor, nil)
+	func() {
+		q.Exec(ctx, "insert into audit_events (action) values ($1)", "ok")
+	}()
+}`,
+			wantFail: false,
 		},
 		{
 			name: "guarded insert passes",

@@ -603,6 +603,13 @@ order by m.id asc for update of m`, actor.OrganisationID, userID)
 				}
 				meta["sessionsEnded"] = res.RowsAffected()
 			} else {
+				impRes, err := q.Exec(ctx, `delete from sessions where lower(impersonated_by) = lower($1::text)`, userID)
+				if err != nil {
+					return err
+				}
+				if n := impRes.RowsAffected(); n > 0 {
+					meta["impersonationSessionsEnded"] = n
+				}
 				var count int
 				if err := q.QueryRow(ctx, `select count(*)::int from sessions where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires_at > $2`, userID, revokedAt).Scan(&count); err != nil {
 					return err

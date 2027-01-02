@@ -82,6 +82,26 @@ func TestImpersonationBlocksGrantAccessWhileAllowingRevokeAccess(t *testing.T) {
 		t.Fatalf("found %d engagement_contacts created during impersonation, want 0", grantedCount)
 	}
 
+	// Lowering an existing portal grant (standard -> read_only) only reduces access and MUST succeed while impersonating,
+	// whereas raising it back (read_only -> standard) MUST be refused.
+	lowerRec := hf.do("tester", http.MethodPost, "/api/app/portal/engagements/"+engA+"/grant-access",
+		`{"contactId":"`+contactA+`","accessLevel":"read_only"}`, true)
+	if lowerRec.Code != http.StatusOK {
+		t.Fatalf("POST grant-access (standard -> read_only reduction) while impersonating = %d %s, want 200", lowerRec.Code, lowerRec.Body.String())
+	}
+	var loweredLevel string
+	if err := hf.d.DB.System().QueryRow(ctx, `select access_level from engagement_contacts where engagement_id = $1 and contact_id = $2`, engA, contactA).Scan(&loweredLevel); err != nil {
+		t.Fatal(err)
+	}
+	if loweredLevel != "read_only" {
+		t.Fatalf("existing grant access_level after reduction = %q, want read_only", loweredLevel)
+	}
+	raiseRec := hf.do("tester", http.MethodPost, "/api/app/portal/engagements/"+engA+"/grant-access",
+		`{"contactId":"`+contactA+`","accessLevel":"standard"}`, true)
+	if raiseRec.Code != http.StatusForbidden || !strings.Contains(strings.ToLower(raiseRec.Body.String()), "stop impersonating") {
+		t.Fatalf("POST grant-access (read_only -> standard increase) while impersonating = %d %s, want 403 with stop impersonating guidance", raiseRec.Code, raiseRec.Body.String())
+	}
+
 	// Revoking an existing grant only takes access away and must still succeed while impersonating.
 	var existingGrantID string
 	if err := hf.d.DB.System().QueryRow(ctx, `select id::text from engagement_contacts where engagement_id = $1 and contact_id = $2`, engA, contactA).Scan(&existingGrantID); err != nil {

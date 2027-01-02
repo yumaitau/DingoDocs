@@ -449,16 +449,20 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		credentialFailure := status == 400 || status == 401
 		if attemptID != "" {
 			if succeeded {
-				if _, err := e.d.DB.System().Exec(ctx, `update login_attempts set succeeded = true, occurred_at = greatest(occurred_at, $2) where id = $1`, attemptID, e.now()); err != nil {
+				settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				if _, err := e.d.DB.System().Exec(settleCtx, `update login_attempts set succeeded = true, occurred_at = greatest(occurred_at, $2) where id = $1`, attemptID, e.now()); err != nil {
 					logx.Error("auth.login_attempt.failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 				}
+				settleCancel()
 			} else if !credentialFailure {
 				// Non-credential rejections (CSRF/origin, IP rate limit, email
 				// not verified after valid password, banned/disabled, 5xx) did
 				// not fail password verification and must not consume a lockout slot.
-				if _, err := e.d.DB.System().Exec(ctx, `delete from login_attempts where id = $1`, attemptID); err != nil {
+				settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				if _, err := e.d.DB.System().Exec(settleCtx, `delete from login_attempts where id = $1`, attemptID); err != nil {
 					logx.Error("auth.login_attempt.failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 				}
+				settleCancel()
 			}
 		}
 		action := "authentication.rejected"

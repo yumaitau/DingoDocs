@@ -66,14 +66,41 @@ func TestRotateSessionPreservesImpersonationAndExpiryBounds(t *testing.T) {
 	adminID := uuid.NewString()
 	targetID := uuid.NewString()
 	if _, err := pool.Exec(ctx, `insert into users (id, name, email, email_verified, role) values
-($1, 'Rotate Admin', $2, true, 'admin'),
+($1, 'Rotate Admin', $2, true, 'user'),
 ($3, 'Rotate Target', $4, true, 'user')`, adminID, adminID+"@test.invalid", targetID, targetID+"@test.invalid"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `update users set role = 'user', disabled_at = now() where id in ($1, $2)`, adminID, targetID)
-		_, _ = pool.Exec(context.Background(), `delete from sessions where user_id in ($1, $2) or impersonated_by in ($1::text, $2::text)`, adminID, targetID)
-		_, _ = pool.Exec(context.Background(), `delete from users where id in ($1, $2)`, adminID, targetID)
+		cleanCtx := context.Background()
+		tx, err := pool.Begin(cleanCtx)
+		if err != nil {
+			t.Errorf("cleanup begin: %v", err)
+			return
+		}
+		defer tx.Rollback(cleanCtx)
+		if _, err := tx.Exec(cleanCtx, `alter table audit_events disable trigger audit_events_append_only`); err != nil {
+			t.Errorf("cleanup disable trigger: %v", err)
+			return
+		}
+		if _, err := tx.Exec(cleanCtx, `delete from audit_events where actor_id in ($1, $2)`, adminID, targetID); err != nil {
+			t.Errorf("cleanup delete audit_events: %v", err)
+			return
+		}
+		if _, err := tx.Exec(cleanCtx, `alter table audit_events enable trigger audit_events_append_only`); err != nil {
+			t.Errorf("cleanup enable trigger: %v", err)
+			return
+		}
+		if _, err := tx.Exec(cleanCtx, `delete from sessions where user_id in ($1, $2) or impersonated_by in ($1::text, $2::text)`, adminID, targetID); err != nil {
+			t.Errorf("cleanup delete sessions: %v", err)
+			return
+		}
+		if _, err := tx.Exec(cleanCtx, `delete from users where id in ($1, $2)`, adminID, targetID); err != nil {
+			t.Errorf("cleanup delete users: %v", err)
+			return
+		}
+		if err := tx.Commit(cleanCtx); err != nil {
+			t.Errorf("cleanup commit: %v", err)
+		}
 	})
 
 	origExp := time.Now().Add(25 * time.Minute).UTC().Truncate(time.Second)

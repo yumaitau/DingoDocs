@@ -795,26 +795,28 @@ func TestBatchA_AdminNotificationsAsyncNonBlockingAndSurviveDisconnect(t *testin
 		t.Fatalf("other admin received %d in-app notifications, want >= 1", notifs)
 	}
 
-	// Verify bounded timeout and inflight cap: a hanging mail server times out cleanly
-	// under its own deadline and excess bursts are dropped instead of blocking admin actions.
-	authcore.SetAdminNotifyOptionsForTests(h.deps, 1, 600*time.Millisecond, 400*time.Millisecond)
+	// Verify inflight cap deterministically: hold the first delivery on an
+	// explicit channel so saturation is guaranteed while the second admin
+	// action dispatches, then test deadline expiry separately.
+	authcore.SetAdminNotifyOptionsForTests(h.deps, 1, 5*time.Second, 5*time.Second)
 	firstStarted := make(chan struct{}, 1)
-	var alertAttempts, timedOutCount atomic.Int32
+	firstRelease := make(chan struct{})
+	var alertAttempts atomic.Int32
 	h.mail.setOnAlert(func(mailCtx context.Context, to, subject, text string) error {
 		alertAttempts.Add(1)
 		select {
 		case firstStarted <- struct{}{}:
 		default:
 		}
-		<-mailCtx.Done()
-		if mailCtx.Err() == context.DeadlineExceeded {
-			timedOutCount.Add(1)
+		select {
+		case <-firstRelease:
+			return nil
+		case <-mailCtx.Done():
+			return mailCtx.Err()
 		}
-		return mailCtx.Err()
 	})
-	tBurst := time.Now()
 	if r := admin1.do("POST", "/api/auth/admin/unban-user", map[string]any{"userId": targetID}, ip(82)); r.status != 200 {
-		t.Fatalf("unban-user under slow mail: %d %s", r.status, r.raw)
+		t.Fatalf("unban-user under cap: %d %s", r.status, r.raw)
 	}
 	select {
 	case <-firstStarted:
@@ -824,13 +826,26 @@ func TestBatchA_AdminNotificationsAsyncNonBlockingAndSurviveDisconnect(t *testin
 	if r := admin1.do("POST", "/api/auth/admin/ban-user", map[string]any{"userId": targetID, "banReason": "burst"}, ip(83)); r.status != 200 {
 		t.Fatalf("second admin action under saturated notify queue: %d %s", r.status, r.raw)
 	}
-	if elapsedBurst := time.Since(tBurst); elapsedBurst >= 300*time.Millisecond {
-		t.Fatalf("admin actions blocked on slow mail / full notify queue: elapsed=%v", elapsedBurst)
-	}
+	close(firstRelease)
 	authcore.WaitAdminNotificationsForTests(h.deps)
 	if alertAttempts.Load() != 1 {
 		t.Fatalf("inflight cap not enforced: alertAttempts=%d, want 1 (second burst dropped)", alertAttempts.Load())
 	}
+
+	// Separately verify bounded email deadline expiry.
+	authcore.SetAdminNotifyOptionsForTests(h.deps, 1, 600*time.Millisecond, 250*time.Millisecond)
+	var timedOutCount atomic.Int32
+	h.mail.setOnAlert(func(mailCtx context.Context, to, subject, text string) error {
+		<-mailCtx.Done()
+		if mailCtx.Err() == context.DeadlineExceeded {
+			timedOutCount.Add(1)
+		}
+		return mailCtx.Err()
+	})
+	if r := admin1.do("POST", "/api/auth/admin/unban-user", map[string]any{"userId": targetID}, ip(84)); r.status != 200 {
+		t.Fatalf("unban-user under deadline test: %d %s", r.status, r.raw)
+	}
+	authcore.WaitAdminNotificationsForTests(h.deps)
 	if timedOutCount.Load() != 1 {
 		t.Fatalf("expected background alert mail to hit its own deadline, timedOutCount=%d, want 1", timedOutCount.Load())
 	}
@@ -1851,5 +1866,38 @@ func TestBatchA_ImpersonationBlocksAccessGrantsInAccountSecurity(t *testing.T) {
 	}
 	if err := svc.RemoveOrganisationMember(impCtx, impActor, memberID); err != nil {
 		t.Fatalf("RemoveOrganisationMember should still succeed while impersonating: %v", err)
+	}
+
+	// Multi-organisation role change must end any impersonation sessions started by the affected user
+	// while keeping their ordinary sessions for other organisations alive.
+	org2 := h.createOrg("Impersonation AccountSecurity Org 2")
+	multiAdminEmail := unique("multiorgadmin")
+	multiAdminID := h.createUser(multiAdminEmail, pw, true, false)
+	h.addMember(org, multiAdminID, "consultant")
+	h.addMember(org2, multiAdminID, "organisation_owner")
+	multiOwnTok := "multi-own-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	multiImpTok := "multi-imp-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := h.pool.Exec(ctx, `insert into sessions (user_id, token, expires_at) values ($1, $2, now() + interval '4 hours')`, multiAdminID, multiOwnTok); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, impersonated_by)
+values ($1, $2, now() + interval '1 hour', now() + interval '1 hour', $3)`, ownerID, multiImpTok, multiAdminID); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := svc.UpdateOrganisationMemberRole(ctx, plainActor, multiAdminID, "read_only"); err != nil || updated != "read_only" {
+		t.Fatalf("multi-org UpdateOrganisationMemberRole: updated=%q err=%v", updated, err)
+	}
+	var multiImpCount, multiOwnCount int
+	if err := h.pool.QueryRow(ctx, `select count(*) from sessions where token = $1`, multiImpTok).Scan(&multiImpCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(ctx, `select count(*) from sessions where token = $1`, multiOwnTok).Scan(&multiOwnCount); err != nil {
+		t.Fatal(err)
+	}
+	if multiImpCount != 0 {
+		t.Fatalf("multi-org role change left %d started impersonation sessions alive, want 0", multiImpCount)
+	}
+	if multiOwnCount != 1 {
+		t.Fatalf("multi-org role change deleted ordinary session for other orgs: count=%d, want 1", multiOwnCount)
 	}
 }

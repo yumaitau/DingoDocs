@@ -888,6 +888,14 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 						return err
 					}
 					meta["sessionsEnded"] = res.RowsAffected()
+				} else {
+					impRes, err := q.Exec(ctx, `delete from sessions where lower(impersonated_by) = lower($1::text)`, userID)
+					if err != nil {
+						return err
+					}
+					if n := impRes.RowsAffected(); n > 0 {
+						meta["impersonationSessionsEnded"] = n
+					}
 				}
 				if roleName == string(authz.ReadOnly) {
 					eng, err := q.Exec(ctx, `update engagement_members set role = 'read_only' where organisation_id = $1 and user_id = $2 and deleted_at is null and role <> 'read_only'`, sc.OrganisationID, userID)

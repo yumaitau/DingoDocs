@@ -261,57 +261,67 @@ where id <> $1
 }
 
 // ensureNotLastPlatformAdminTx refuses a role update that would remove the
-// platform administrator privilege from the last active platform administrator.
-func (e *Engine) ensureNotLastPlatformAdminTx(ctx context.Context, targetID, nextRole string) error {
+// platform administrator privilege from the last active platform administrator,
+// and returns the target's locked role before the mutation.
+func (e *Engine) ensureNotLastPlatformAdminTx(ctx context.Context, targetID, nextRole string) (string, error) {
 	if _, err := e.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('platform-admin-guard', 0))`); err != nil {
-		return err
+		return "", err
 	}
 	var currentRole *string
 	err := e.q(ctx).QueryRow(ctx, `select role from users where id = $1 for update`, targetID).Scan(&currentRole)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return apiErr(404, "USER_NOT_FOUND", "User not found")
+		return "", apiErr(404, "USER_NOT_FOUND", "User not found")
 	}
 	if err != nil {
-		return err
+		return "", err
+	}
+	prev := ""
+	if currentRole != nil {
+		prev = *currentRole
 	}
 	if !e.isPlatformAdmin(targetID, currentRole) || e.isPlatformAdmin(targetID, &nextRole) {
-		return nil
+		return prev, nil
 	}
 	otherCount, err := e.otherActivePlatformAdminCountTx(ctx, targetID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if otherCount == 0 {
-		return apiErr(400, "LAST_PLATFORM_ADMIN", "Cannot remove the platform administrator role from the last active platform administrator.")
+		return "", apiErr(400, "LAST_PLATFORM_ADMIN", "Cannot remove the platform administrator role from the last active platform administrator.")
 	}
-	return nil
+	return prev, nil
 }
 
 // ensureOtherPlatformAdminIfTargetIsAdminTx prevents concurrent ban/remove
-// operations from leaving the installation with no active platform admin.
-func (e *Engine) ensureOtherPlatformAdminIfTargetIsAdminTx(ctx context.Context, targetID string) error {
+// operations from leaving the installation with no active platform admin,
+// and returns the target's locked role before the mutation.
+func (e *Engine) ensureOtherPlatformAdminIfTargetIsAdminTx(ctx context.Context, targetID string) (string, error) {
 	if _, err := e.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('platform-admin-guard', 0))`); err != nil {
-		return err
+		return "", err
 	}
 	var currentRole *string
 	err := e.q(ctx).QueryRow(ctx, `select role from users where id = $1 for update`, targetID).Scan(&currentRole)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return apiErr(404, "USER_NOT_FOUND", "User not found")
+		return "", apiErr(404, "USER_NOT_FOUND", "User not found")
 	}
 	if err != nil {
-		return err
+		return "", err
+	}
+	prev := ""
+	if currentRole != nil {
+		prev = *currentRole
 	}
 	if !e.isPlatformAdmin(targetID, currentRole) {
-		return nil
+		return prev, nil
 	}
 	otherCount, err := e.otherActivePlatformAdminCountTx(ctx, targetID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if otherCount == 0 {
-		return apiErr(400, "LAST_PLATFORM_ADMIN", "Cannot remove or ban the last active platform administrator.")
+		return "", apiErr(400, "LAST_PLATFORM_ADMIN", "Cannot remove or ban the last active platform administrator.")
 	}
-	return nil
+	return prev, nil
 }
 
 // scheduleNotifyOtherPlatformAdmins queues asynchronous in-app and email
@@ -392,11 +402,16 @@ func (e *Engine) deliverOtherPlatformAdminNotices(actor userRow, eventType, summ
 	body := fmt.Sprintf("Platform administrator %s (%s) performed %s.\n\nDetails: %s\n\nReview the audit log in DingoDocs for full request metadata.", actorLabel, actor.Email, eventType, summary)
 
 	// Record all in-app notifications first so unreachable SMTP never delays or loses them.
+	_, emailIsNoop := e.d.Email.(email.Noop)
+	emailEnabled := e.d.Email != nil && !emailIsNoop
 	for _, rec := range recipients {
 		orgs, err := e.activeOrganisationIDs(dbCtx, rec.ID)
 		if err != nil {
 			logx.Warn("auth.admin.notify_orgs_failed", map[string]any{"eventType": eventType, "errorType": fmt.Sprintf("%T", err)})
 			continue
+		}
+		if len(orgs) == 0 && (!emailEnabled || rec.Email == "") {
+			logx.Warn("auth.admin.notify_no_destination", map[string]any{"eventType": eventType, "recipientId": rec.ID})
 		}
 		for _, orgID := range orgs {
 			if _, err := e.d.DB.System().Exec(dbCtx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
@@ -465,14 +480,11 @@ func (e *Engine) adminSetRole(c *rc) (any, error) {
 		return nil, err
 	}
 	targetID := target.ID
-	prevRole := ""
-	if target.Role != nil {
-		prevRole = *target.Role
-	}
 	var u *userRow
 	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if err := e.ensureNotLastPlatformAdminTx(ctx, targetID, role); err != nil {
+		prevRole, err := e.ensureNotLastPlatformAdminTx(ctx, targetID, role)
+		if err != nil {
 			return err
 		}
 		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set role = $2, updated_at = $3 where id = $1 returning `+userColumns, targetID, role, e.now()))
@@ -765,23 +777,24 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 		if has("role") {
-			if err := e.ensureNotLastPlatformAdminTx(ctx, targetID, data["role"].(string)); err != nil {
+			if _, err := e.ensureNotLastPlatformAdminTx(ctx, targetID, data["role"].(string)); err != nil {
 				return err
 			}
 		}
 		if bannedTrue {
-			if err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
+			if _, err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
 				return err
 			}
 		}
-		if enableTwoFactor {
-			var uid string
-			if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, targetID).Scan(&uid); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return apiErr(404, "USER_NOT_FOUND", "User not found")
-				}
-				return err
+		var lockedRole *string
+		var lockedTwoFactor bool
+		if err := e.q(ctx).QueryRow(ctx, `select role, two_factor_enabled from users where id = $1 for update`, targetID).Scan(&lockedRole, &lockedTwoFactor); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return apiErr(404, "USER_NOT_FOUND", "User not found")
 			}
+			return err
+		}
+		if enableTwoFactor {
 			tf, err := e.findTwoFactor(ctx, targetID)
 			if err != nil {
 				return err
@@ -815,14 +828,14 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 		}
 		if has("role") {
 			prevRole := ""
-			if before.Role != nil {
-				prevRole = *before.Role
+			if lockedRole != nil {
+				prevRole = *lockedRole
 			}
 			meta["roleFrom"] = prevRole
 			meta["roleTo"] = data["role"]
 		}
 		if has("twoFactorEnabled") {
-			meta["twoFactorFrom"] = before.TwoFactorEnabled
+			meta["twoFactorFrom"] = lockedTwoFactor
 			meta["twoFactorTo"] = u.TwoFactorEnabled
 		}
 		if has("banned") {
@@ -1082,7 +1095,7 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 	var u *userRow
 	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
+		if _, err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
 			return err
 		}
 		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1 returning `+userColumns, targetID, reason, expires, e.now()))
@@ -1235,17 +1248,28 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 		c.expireCookie(e.cookieName("admin_session"), e.authCookieOptions(nil))
 		return nil, apiErr(401, SessionRevokedCode, SessionRevokedMessage)
 	}
-	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
-		return nil, err
-	}
-	if err := e.recordPlatformAdminAudit(c.ctx, c.r, admin.ID, "platform_admin.impersonation.stopped", "user", s.User.ID, s.User.ID, nil, map[string]any{
-		"impersonatedBy":        admin.ID,
-		"impersonatedByEmail":   admin.Email,
-		"impersonatedUserId":    s.User.ID,
-		"impersonatedUserEmail": s.User.Email,
-		"sessionId":             s.Session.ID,
+	var deleted []sessionRow
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		rows, err := e.q(ctx).Query(ctx, `delete from sessions where token = $1 returning `+sessionColumns, s.Session.Token)
+		if err != nil {
+			return err
+		}
+		deleted, err = scanSessions(rows)
+		if err != nil {
+			return err
+		}
+		return e.recordPlatformAdminAudit(ctx, c.r, admin.ID, "platform_admin.impersonation.stopped", "user", s.User.ID, s.User.ID, nil, map[string]any{
+			"impersonatedBy":        admin.ID,
+			"impersonatedByEmail":   admin.Email,
+			"impersonatedUserId":    s.User.ID,
+			"impersonatedUserEmail": s.User.Email,
+			"sessionId":             s.Session.ID,
+		})
 	}); err != nil {
 		return nil, err
+	}
+	for _, ds := range deleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", ds)
 	}
 	e.scheduleNotifyOtherPlatformAdmins(c, admin, "platform_admin.impersonation.stopped", fmt.Sprintf("stopped impersonating %s", s.User.Email))
 	dr := len(parts) == 2 && parts[1] != ""
@@ -1391,7 +1415,8 @@ func (e *Engine) adminRemoveUser(c *rc) (any, error) {
 	}
 	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
+		prevRole, err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID)
+		if err != nil {
 			return err
 		}
 		orgIDs, err := e.activeOrganisationIDs(ctx, targetID)
@@ -1404,10 +1429,6 @@ func (e *Engine) adminRemoveUser(c *rc) (any, error) {
 		}
 		if _, err := e.q(ctx).Exec(ctx, `delete from users where id = $1`, targetID); err != nil {
 			return err
-		}
-		prevRole := ""
-		if target.Role != nil {
-			prevRole = *target.Role
 		}
 		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.removed", "user", targetID, "", orgIDs, map[string]any{
 			"previousRole":  prevRole,

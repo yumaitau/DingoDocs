@@ -520,7 +520,14 @@ select $1, email, 'consultant', gen_random_uuid()::text, now() + interval '1 day
 		// and cascade read_only demotion to engagement_members, client_user to engagement_members + personal API keys,
 		// and SCIM deactivation to engagement_members + personal API keys.
 		e.exec(`update organisations set security_policy = security_policy || '{"scimGroupRoles":{"Leads":"consultant"," Leads ":"read_only","Clients":"client_user","Owners":"organisation_owner"}}'::jsonb where id = $1`, ids["orgA"])
-		e.exec(`update organisation_members set role = 'consultant' where organisation_id = $1 and user_id = $2`, ids["orgA"], ids["shared"])
+		e.exec(`update organisation_members set role = 'consultant', sessions_revoked_at = null where organisation_id = $1 and user_id = $2`, ids["orgA"], ids["shared"])
+		multiImpTok := "scim-multi-imp-" + uuid.NewString()
+		multiOwnTok := "scim-multi-own-" + uuid.NewString()
+		e.exec(`insert into sessions (user_id, token, expires_at) values ($1, $2, now() + interval '4 hours')`, ids["shared"], multiOwnTok)
+		e.exec(`insert into sessions (user_id, token, expires_at, absolute_expires_at, impersonated_by) values ($1, $2, now() + interval '1 hour', now() + interval '1 hour', $3)`, ids["outsider"], multiImpTok, ids["shared"])
+		t.Cleanup(func() {
+			e.exec(`delete from sessions where token in ($1, $2)`, multiImpTok, multiOwnTok)
+		})
 		scimClientID := uuid.NewString()
 		scimEngID := uuid.NewString()
 		scimKeyID := uuid.NewString()
@@ -540,6 +547,12 @@ values ($1, $2, 'personal', $3, $3, 'SCIM PAT', 'dd_pat_scim', $4, array['findin
 		}
 		if membership(ids["orgB"], ids["shared"]).SessionsRevokedAt != nil {
 			t.Fatal("SCIM group role change in orgA must not revoke orgB sessions")
+		}
+		if e.count(`select count(*)::int from sessions where token = $1`, multiImpTok) != 0 {
+			t.Fatal("SCIM group role change for multi-org user did not end started impersonation session")
+		}
+		if e.count(`select count(*)::int from sessions where token = $1`, multiOwnTok) != 1 {
+			t.Fatal("SCIM group role change for multi-org user deleted ordinary session for other orgs")
 		}
 		// Single-org user: SCIM group role change also deletes active rows from sessions.
 		singleUser := uuid.NewString()

@@ -39,23 +39,31 @@ export function OnboardingPage() {
   if (state.data?.redirect && isSafeInternalPath(state.data.redirect))
     return <Navigate to={state.data.redirect} replace />;
 
-  const canCreateOrganisation = state.data?.canCreateOrganisation ?? true;
+  const canCreateOrganisation = state.isSuccess
+    ? (state.data.canCreateOrganisation ?? true)
+    : false;
 
   async function leaveAccount() {
     if (inFlight.current || pending) return;
     inFlight.current = true;
     setPending(true);
     setError("");
-    const result = await signOut();
-    if (result.error) {
+    try {
+      const result = await signOut();
+      if (result.error) {
+        setError("Could not sign you out. Try again.");
+        inFlight.current = false;
+        setPending(false);
+        return;
+      }
+      await navigate("/sign-in");
+      queryClient.setQueryData(sessionQueryKey, null);
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
+    } catch {
       setError("Could not sign you out. Try again.");
       inFlight.current = false;
       setPending(false);
-      return;
     }
-    await navigate("/sign-in");
-    queryClient.setQueryData(sessionQueryKey, null);
-    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -89,7 +97,59 @@ export function OnboardingPage() {
           height={40}
           className="size-10 object-contain"
         />
-        {canCreateOrganisation ? (
+        {state.isPending ? (
+          <>
+            <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
+              Workspace access
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em]">
+              Checking your account…
+            </h1>
+            <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
+              Loading your organisation memberships and server settings.
+            </p>
+          </>
+        ) : state.isError ? (
+          <>
+            <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
+              Workspace access
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em]">
+              Could not load onboarding status
+            </h1>
+            <p
+              role="alert"
+              className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
+              {error ||
+                errorMessage(
+                  state.error,
+                  "Could not verify your workspace access. Try again or sign out.",
+                )}
+            </p>
+            <div className="mt-6 flex flex-col gap-3">
+              <Button
+                type="button"
+                size="lg"
+                className="w-full"
+                disabled={pending}
+                onClick={() => void state.refetch()}
+              >
+                Try again
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                className="w-full"
+                disabled={pending}
+                onClick={() => void leaveAccount()}
+              >
+                Sign out
+              </Button>
+            </div>
+          </>
+        ) : canCreateOrganisation ? (
           <>
             <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
               Set up your workspace

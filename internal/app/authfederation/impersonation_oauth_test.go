@@ -27,7 +27,7 @@ func TestImpersonationRefusedForOAuthLinkingTokensAndSCIMToken(t *testing.T) {
 	userID := uuid.NewString()
 	orgID := uuid.NewString()
 	e.exec(`insert into users (id, name, email, email_verified, role) values
-($1, 'OAuth Imp Admin', $2, true, 'admin'),
+($1, 'OAuth Imp Admin', $2, true, 'user'),
 ($3, 'OAuth Imp Target', $4, true, 'user')`, adminID, adminID+"@example.invalid", userID, userID+"@example.invalid")
 	e.exec(`insert into organisations (id, name, slug) values ($1, 'Imp SCIM Org', $2)`, orgID, "imp-scim-"+orgID[:8])
 	t.Cleanup(func() {

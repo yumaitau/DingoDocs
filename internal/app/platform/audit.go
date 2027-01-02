@@ -138,7 +138,7 @@ func buildAuditQuery(organisationID string, f AuditListFilters, a *db.Args) stri
 		p := a.Add("%" + f.Q + "%")
 		conditions = append(conditions, "(ae.action ilike "+p+" or ae.target_type ilike "+p+" or ae.target_id ilike "+p+" or coalesce(u.name, '') ilike "+p+" or coalesce(u.email, '') ilike "+p+" or coalesce(imp_u.name, '') ilike "+p+" or coalesce(imp_u.email, '') ilike "+p+")")
 	}
-	return ` from audit_events ae left join users u on u.id = ae.actor_id left join users imp_u on imp_u.id::text = ae.metadata->>'impersonatedUserId' where ` + db.And(conditions...)
+	return ` from audit_events ae left join users u on u.id = ae.actor_id left join users imp_u on imp_u.id = case when (ae.metadata->>'impersonatedUserId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (ae.metadata->>'impersonatedUserId')::uuid end where ` + db.And(conditions...)
 }
 
 func queryAuditRows(ctx context.Context, q db.Querier, from string, a *db.Args, limit, offset int, timeZone string) ([]auditRow, error) {
