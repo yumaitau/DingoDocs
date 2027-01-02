@@ -742,10 +742,14 @@ func validateNarrative(vector, score *string) (*float64, error) {
 // narrativeScore is the score to store when f is saved with in, or nil to leave
 // it. A new vector calculates the score again, unless another score was given
 // with it. A vector that is already stored is not checked again, so older
-// findings stay editable, and their score doesn't change by itself.
+// findings stay editable, and their score doesn't change by itself. Nothing is
+// calculated when in names neither of the two.
 func narrativeScore(f Finding, in NarrativeInput) (*float64, error) {
 	vector, stored := strings.TrimSpace(deref(in.CvssVector)), strings.TrimSpace(deref(f.CvssVector))
 	if in.CvssVector == nil || vector == stored {
+		if in.CvssScore == nil && !in.ClearCvssScore && (in.CvssVector == nil || f.CvssScore != nil) {
+			return nil, nil
+		}
 		if _, err := ScoreCvss(stored); err != nil {
 			return validateNarrative(nil, in.CvssScore)
 		}
@@ -1162,8 +1166,8 @@ where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.delete
 		}
 		in := NarrativeInput{
 			Title: deref(or(p.Title, &cur.Title)), Severity: deref(or(p.Severity, &cur.Severity)), SeverityLocked: severityLocked,
-			Likelihood: or(p.Likelihood, cur.Likelihood), Impact: or(p.Impact, cur.Impact), CvssVector: or(p.CvssVector, cur.CvssVector),
-			CvssScore: or(p.CvssScore, cur.CvssScore), KeepCvssScore: p.CvssScore != nil, ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
+			Likelihood: or(p.Likelihood, cur.Likelihood), Impact: or(p.Impact, cur.Impact), CvssVector: p.CvssVector,
+			CvssScore: p.CvssScore, KeepCvssScore: p.CvssScore != nil, ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
 			TechnicalDetail: or(p.TechnicalDetail, cur.TechnicalDetail), ReproductionSteps: or(p.ReproductionSteps, cur.ReproductionSteps),
 			ProofOfConcept: or(p.ProofOfConcept, cur.ProofOfConcept), BusinessImpact: or(p.BusinessImpact, cur.BusinessImpact),
 			TechnicalImpact: or(p.TechnicalImpact, cur.TechnicalImpact), Remediation: or(p.Remediation, cur.Remediation),

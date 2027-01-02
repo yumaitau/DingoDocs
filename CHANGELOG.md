@@ -7,7 +7,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 ### CVSS scores
 
 - **CVSS 4.0 scores now follow the official calculation by FIRST.** Until now an empty score was filled with an approximation that was often too low. If you use CVSS 4.0, read the [upgrade notes](docs/upgrade.md): `dingodocs check-cvss-scores` lists the findings to look at.
-- **Scores already stored and reports already issued stay as they are.** A finding whose score differs from its vector shows both, and somebody who may edit it can accept the calculated one. The audit log records that.
+- **Scores already stored and reports already issued stay as they are.** A finding whose score differs from its vector shows both, and somebody who may edit it can accept the calculated one. The audit log records that. A report page warns when the version would print such a score.
 - **All groups of metrics count:** threat and environmental for CVSS 4.0, temporal and environmental for 3.1. A vector that is not valid is refused with the reason.
 - A new vector calculates the score again, unless you change the score too.
 - The guides now say that a new organisation starts without library entries and runbooks, which ticket systems can be connected, and what the import from other reporting products reads.

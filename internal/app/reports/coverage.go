@@ -19,6 +19,31 @@ type findingCoverage struct {
 	Added []coveredFinding `json:"added"`
 	// Waiting have not passed QA, so no report includes them yet.
 	Waiting []coveredFinding `json:"waiting"`
+	// Scores are the findings whose CVSS score in this version differs from the
+	// one of their vector.
+	Scores []scoreDifference `json:"scores"`
+}
+
+type scoreDifference struct {
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	// Reported is the score this version prints, empty when it has none.
+	Reported   string `json:"reported"`
+	Calculated string `json:"calculated"`
+	// Problem is set instead of Calculated when the vector is not valid.
+	Problem string `json:"problem"`
+}
+
+// scoreDifferences reads the scores from the version itself, because that is
+// what gets issued, whatever the findings say by now.
+func scoreDifferences(model *DocumentModel, check func(vector, score *string) (calculated, problem string)) []scoreDifference {
+	out := []scoreDifference{}
+	for _, f := range model.Findings {
+		if calculated, problem := check(f.CVSSVector, f.CVSSScore); calculated != "" || problem != "" {
+			out = append(out, scoreDifference{Identifier: f.Identifier, Title: f.Title, Reported: deref(f.CVSSScore), Calculated: calculated, Problem: problem})
+		}
+	}
+	return out
 }
 
 type coveredFinding struct {
@@ -29,7 +54,7 @@ type coveredFinding struct {
 
 // findingCoverage compares the engagement's findings with the ones in model.
 func (s *Service) findingCoverage(ctx context.Context, organisationID, engagementID string, model *DocumentModel) (findingCoverage, error) {
-	out := findingCoverage{Included: len(model.Findings), Hidden: []coveredFinding{}, Added: []coveredFinding{}, Waiting: []coveredFinding{}}
+	out := findingCoverage{Included: len(model.Findings), Hidden: []coveredFinding{}, Added: []coveredFinding{}, Waiting: []coveredFinding{}, Scores: []scoreDifference{}}
 	shared, err := s.clientFindingIdentifiers(ctx, organisationID, engagementID)
 	if err != nil {
 		return out, err

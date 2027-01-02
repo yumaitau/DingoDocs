@@ -825,6 +825,22 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
                 status: "ready_for_review",
               },
             ],
+            scores: [
+              {
+                identifier: "WEB-1",
+                title: "Broken access control",
+                reported: "8.5",
+                calculated: "9.3",
+                problem: "",
+              },
+              {
+                identifier: "WEB-5",
+                title: "Old entry",
+                reported: "",
+                calculated: "",
+                problem: "Missing required CVSS metric: VA",
+              },
+            ],
           },
           comments: [],
           canEdit: false,
@@ -850,6 +866,9 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     expect(
       within(covered).getByRole("link", { name: "Choose what to share" }),
     ).toHaveAttribute("href", "/engagements/eng-1?view=client-portal");
+    expect(covered).toHaveTextContent(
+      /Check the CVSS scores.*The report then needs refreshed findings or a new revision\. *WEB-1 Broken access control: 8\.5 in the report, 9\.3 by its vector *WEB-5 Old entry: no score in the report, but its vector is not valid/,
+    );
     // This person cannot refresh the draft, so the page does not suggest it.
     expect(covered).toHaveTextContent(
       /A new revision will include them\. *WEB-3 Open redirect/,

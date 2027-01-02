@@ -300,6 +300,8 @@ func TestJiraSaveTestPushPull(t *testing.T) {
 
 type fakeFindings struct{ calls []string }
 
+func (*fakeFindings) CheckCvss(_, _ *string) (calculated, problem string) { return "", "" }
+
 func (p *fakeFindings) Transition(_ context.Context, _ authz.Actor, id, to, comment string) error {
 	p.calls = append(p.calls, id+"|"+to+"|"+comment)
 	return nil

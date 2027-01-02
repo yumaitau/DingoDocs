@@ -668,6 +668,14 @@ type FindingCoverage = {
   hidden: CoveredFinding[];
   added: CoveredFinding[];
   waiting: CoveredFinding[];
+  /** CVSS scores in this version that differ from their vector. */
+  scores?: Array<{
+    identifier: string;
+    title: string;
+    reported: string;
+    calculated: string;
+    problem: string;
+  }>;
 };
 
 /** Says what this version, and the client's copy of it, leave out. */
@@ -682,7 +690,7 @@ function FindingCoverageSection({
   canRefresh: boolean;
   portalHref: string;
 }) {
-  const { included, hidden, added, waiting } = coverage;
+  const { included, hidden, added, waiting, scores = [] } = coverage;
   const renderItem = (finding: CoveredFinding, showStatus: boolean) => (
     <li key={finding.identifier} className="wrap-anywhere">
       <span className="font-mono text-xs text-slate-600">
@@ -743,6 +751,27 @@ function FindingCoverageSection({
           ? " Every finding on this engagement is included and shared with the client."
           : ""}
       </p>
+      {scores.length ? (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <h3 className="font-medium">Check the CVSS scores</h3>
+          <p className="mt-1">
+            {canRefresh
+              ? "This version prints scores that differ from their vectors. Correct them in the findings and use Refresh findings before you issue the report."
+              : "This version prints scores that differ from their vectors. Correct them in the findings first. The report then needs refreshed findings or a new revision."}
+          </p>
+          <ul className="mt-2 space-y-1">
+            {scores.map((score) => (
+              <li key={score.identifier} className="wrap-anywhere">
+                <span className="font-mono text-xs">{score.identifier}</span>{" "}
+                {score.title}: {score.reported || "no score"} in the report,{" "}
+                {score.problem
+                  ? "but its vector is not valid"
+                  : `${score.calculated} by its vector`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="mt-3 space-y-3 empty:hidden">
         {group(
           "Hidden from the client",

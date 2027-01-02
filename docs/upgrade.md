@@ -5,16 +5,16 @@
 No database migration and no new environment variables are required.
 
 - **CVSS 4.0 scores follow the official calculation.** Earlier versions calculated their own approximation when the score was left empty. It was often too low: a vector with the official score 9.3 got 8.5. CVSS 3.1 base scores were right and stay the same. Threat, temporal, environmental and supplemental metrics are accepted now.
-- **Stored scores and issued reports do not change by themselves.** To see which findings are affected, run this read-only command once after the upgrade:
+- **Stored scores and issued reports do not change by themselves.** To see which findings are affected, run this read-only command after the upgrade and **keep the list before anybody accepts a score**. It looks at findings, not at issued reports: once a score is accepted, the command no longer names that finding, although an issued report may still print the old score.
 
   ```bash
-  DATABASE_URL="$DATABASE_URL" dingodocs check-cvss-scores
+  DATABASE_URL="$DATABASE_URL" dingodocs check-cvss-scores > cvss-scores-before.txt
   ```
 
-  It lists every finding whose stored score differs from its vector, also where somebody entered another score on purpose. Each of these findings shows **Check the CVSS score** with the official score. Somebody who may edit the finding decides. For an issued report, follow [Correcting an issued assessment](user-guide.md#correcting-an-issued-assessment).
+  It lists every finding whose stored score differs from its vector, also where somebody entered another score on purpose. Each of these findings shows **Check the CVSS score** with the official score. Somebody who may edit the finding decides. A report that is about to be issued names such scores under **Findings in this report**. For an issued report, follow [Correcting an issued assessment](user-guide.md#correcting-an-issued-assessment).
 
 - **New vectors are checked more strictly.** CVSS 4.0 prescribes the order of the metrics, and the message gives the vector in the right order. Scripts that send vectors through the API or MCP can get `422` where a wrongly ordered vector was accepted before. Vectors already stored stay editable.
-- **A new vector calculates the score again** unless the same request or form also changes the score.
+- **A new vector calculates the score again.** An API or MCP request that also sends a score keeps that score, even if it is the old one. In the web form, the score is calculated unless you change the number too.
 - **Rollback:** start the previous binary. Scores accepted in the meantime stay, and the previous version refuses vectors with threat or environmental metrics when such a finding is saved.
 
 ## A4 reports, and runbooks for red and purple teams (no migration)

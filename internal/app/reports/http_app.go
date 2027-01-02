@@ -1012,6 +1012,9 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		if coverage, err = h.svc.findingCoverage(ctx, actor.OrganisationID, ws.Report.EngagementID, model); err != nil {
 			return err
 		}
+		if port := h.d.Services.Findings(); port != nil {
+			coverage.Scores = scoreDifferences(model, port.CheckCvss)
+		}
 		if cleanup, err = h.svc.cleanupCoverage(ctx, actor.OrganisationID, ws.Report.EngagementID, model, ws.Current.RedactionTerms); err != nil {
 			return err
 		}

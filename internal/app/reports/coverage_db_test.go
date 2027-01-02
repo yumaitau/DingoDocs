@@ -5,12 +5,24 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"dingodocs/internal/app"
 )
+
+// scoreStub stands in for the findings domain: every vector is worth 9.3.
+type scoreStub struct{ app.Findings }
+
+func (scoreStub) CheckCvss(vector, score *string) (calculated, problem string) {
+	if vector == nil || deref(score) == "9.3" {
+		return "", ""
+	}
+	return "9.3", ""
+}
 
 // The report page says what a version, and the client's copy of it, leave
 // out. It has to agree with what the client really receives.
 func TestReportPageShowsFindingCoverage(t *testing.T) {
-	h := newHTTPFixtureWith(t, nil)
+	h := newHTTPFixtureWith(t, func(d *app.Deps) { d.Services.SetFindings(scoreStub{}) })
 	h.exec(`delete from findings where engagement_id = $1`, h.engagement)
 	add := func(identifier, status string, shared bool) {
 		t.Helper()
@@ -23,6 +35,7 @@ values ($1, $2, $3, 'Finding ' || $3, 'high', $4::finding_status, $5, case when 
 	add("C-4", "draft", false)
 	reportID := h.createReport(t, "Coverage report")
 	add("C-5", "published", true) // after the version was written
+	h.exec(`update findings set cvss_vector = 'stub', cvss_score = 8.5 where engagement_id = $1 and identifier = 'C-1'`, h.engagement)
 
 	page := func() reportPage {
 		t.Helper()
@@ -45,7 +58,11 @@ values ($1, $2, $3, 'Finding ' || $3, 'high', $4::finding_status, $5, case when 
 			t.Fatalf("%s: %+v", name, got)
 		}
 	}
-	expect("draft", page().Findings, 3, []string{"C-2", "C-3"}, []string{"C-5"}, []string{"C-4"})
+	draft := page().Findings
+	expect("draft", draft, 3, []string{"C-2", "C-3"}, []string{"C-5"}, []string{"C-4"})
+	if len(draft.Scores) != 0 {
+		t.Fatalf("this version prints no score yet: %+v", draft.Scores)
+	}
 
 	if w := h.do("POST", "/api/app/reports/reports/"+reportID+"/refresh-findings", map[string]any{}, true); w.Code != 200 {
 		t.Fatalf("refresh %d %s", w.Code, w.Body.String())
@@ -53,6 +70,17 @@ values ($1, $2, $3, 'Finding ' || $3, 'high', $4::finding_status, $5, case when 
 	h.exec(`update findings set client_visible = true where engagement_id = $1 and identifier = 'C-2'`, h.engagement)
 	covered := page().Findings
 	expect("refreshed", covered, 4, []string{"C-3"}, []string{}, []string{"C-4"})
+	// Correcting the finding is not enough: the version still prints 8.5.
+	h.exec(`update findings set cvss_score = 9.3 where engagement_id = $1 and identifier = 'C-1'`, h.engagement)
+	if got := page().Findings.Scores; !slices.Equal(got, []scoreDifference{{Identifier: "C-1", Title: "Finding C-1", Reported: "8.5", Calculated: "9.3"}}) {
+		t.Fatalf("scores = %+v", got)
+	}
+	if w := h.do("POST", "/api/app/reports/reports/"+reportID+"/refresh-findings", map[string]any{}, true); w.Code != 200 {
+		t.Fatalf("refresh %d %s", w.Code, w.Body.String())
+	}
+	if got := page().Findings.Scores; len(got) != 0 {
+		t.Fatalf("after the refresh scores = %+v", got)
+	}
 
 	// The client's copy holds exactly the included findings that are not hidden.
 	var content []byte

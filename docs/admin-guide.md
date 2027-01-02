@@ -145,7 +145,7 @@ DATABASE_URL="$DATABASE_URL" STORAGE_PROVIDER="$STORAGE_PROVIDER" dingodocs veri
 
 ### Findings with a different CVSS score (`dingodocs check-cvss-scores`)
 
-`dingodocs check-cvss-scores` lists findings whose stored CVSS score differs from the score of their vector, and findings whose vector is not valid. Each line names the organisation, engagement, finding, status and both scores. It never changes anything and needs only `DATABASE_URL`. `--org <uuid>` limits it to one organisation and `--json` prints JSON.
+`dingodocs check-cvss-scores` lists findings whose stored CVSS score differs from the score of their vector, and findings whose vector is not valid. Each line names the organisation, engagement, finding, status and both scores. It never changes anything and needs only `DATABASE_URL`. It does not look into issued reports, so keep the first list: a finding whose score was accepted is not named again. `--org <uuid>` limits it to one organisation and `--json` prints JSON.
 
 A difference can be intended. The list exits with 0 either way, so use the JSON output for monitoring. No score, severity or issued report changes until a person edits the finding. Accepting the calculated score is recorded in the audit log as `finding.cvss_score_accepted`, with the earlier and the new score.
 

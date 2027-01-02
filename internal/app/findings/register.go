@@ -144,6 +144,14 @@ func (p *findingsPort) ScheduleDefaults(ctx context.Context, organisationID, cli
 	return p.svc.ScheduleDefaults(ctx, organisationID, clientID, severity, dueAt)
 }
 
+// CheckCvss lets reports name the scores that differ from their vector.
+func (p *findingsPort) CheckCvss(vector, score *string) (calculated, problem string) {
+	if check := checkCvss(vector, score); check != nil {
+		return check.CalculatedScore, check.Problem
+	}
+	return "", ""
+}
+
 var _ app.Evidence = (*EvidenceService)(nil)
 var _ app.Findings = (*findingsPort)(nil)
 var _ http.Handler = http.HandlerFunc(nil)

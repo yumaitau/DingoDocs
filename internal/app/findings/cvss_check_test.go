@@ -92,8 +92,10 @@ func TestStoredCvssScores(t *testing.T) {
 		if err := save(official.ID, NarrativeInput{CvssVector: strp(vector40), CvssScore: strp("8.5"), ExecutiveSummary: strp("Edited")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := patch(official.ID, NarrativePatch{Remediation: strp("Edited")}); err != nil {
-			t.Fatal(err)
+		for _, p := range []NarrativePatch{{Remediation: strp("Edited")}, {CvssVector: strp(vector40)}} {
+			if err := patch(official.ID, p); err != nil {
+				t.Fatal(err)
+			}
 		}
 		score, version := row(official.ID)
 		if score != "8.5" {
@@ -149,9 +151,27 @@ from audit_events a join findings f on f.id::text = a.target_id where a.action =
 		if score, _ := row(official.ID); score != "9.3" {
 			t.Errorf("after a patch with a new vector the score is %s, want 9.3", score)
 		}
+		// A patch that names neither leaves an empty score empty.
+		f.exec(`update findings set cvss_score = null where id = $1`, official.ID)
+		if err := patch(official.ID, NarrativePatch{Remediation: strp("Only this")}); err != nil {
+			t.Fatal(err)
+		}
+		if score, _ := row(official.ID); score != "" {
+			t.Errorf("a patch of other text stored the score %s", score)
+		}
+		// One with the same vector fills it in.
+		if err := patch(official.ID, NarrativePatch{CvssVector: strp(vector40)}); err != nil {
+			t.Fatal(err)
+		}
+		if score, _ := row(official.ID); score != "9.3" {
+			t.Errorf("a patch with the vector stored %q, want 9.3", score)
+		}
 		// A score given with the vector counts, also when it is the earlier one.
 		if err := patch(official.ID, NarrativePatch{CvssVector: strp(vector40P), CvssScore: strp("9.3")}); err != nil {
 			t.Fatal(err)
+		}
+		if score, _ := row(official.ID); score != "9.3" {
+			t.Errorf("the score sent with a new vector became %s", score)
 		}
 		if err := save(official.ID, NarrativeInput{CvssVector: strp(vector40), CvssScore: strp("5.0")}); err != nil {
 			t.Fatal(err)

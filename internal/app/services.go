@@ -123,6 +123,10 @@ type Findings interface {
 	Transition(ctx context.Context, a authz.Actor, findingID, toStatus, comment string) error
 	// findingScheduleDefaults -> (dueAt, retainUntil)
 	ScheduleDefaults(ctx context.Context, organisationID, clientID, severity string, dueAt *time.Time) (*time.Time, *time.Time, error)
+	// CheckCvss compares a score with its CVSS vector. Both results are empty
+	// when they agree or there is no vector; problem is set when the vector is
+	// not valid.
+	CheckCvss(vector, score *string) (calculated, problem string)
 }
 
 // Reports is owned by reports.
