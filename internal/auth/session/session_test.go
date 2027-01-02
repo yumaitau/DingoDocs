@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,18 @@ func TestParseCookieHeaderAndUserInactive(t *testing.T) {
 	}
 }
 
+// cookieMaxAge reads the Max-Age of a Set-Cookie header.
+func cookieMaxAge(t *testing.T, setCookie string) int {
+	t.Helper()
+	_, rest, _ := strings.Cut(setCookie, "; Max-Age=")
+	value, _, _ := strings.Cut(rest, ";")
+	age, err := strconv.Atoi(value)
+	if err != nil {
+		t.Fatalf("no Max-Age in %q", setCookie)
+	}
+	return age
+}
+
 // Integration: a cookie minted by the real better-auth JS resolves to the
 // session row through Store.Get. Needs TEST_DATABASE_URL (migrated, _e2e).
 func TestStoreGetWithBetterAuthCookie(t *testing.T) {
@@ -186,7 +199,9 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 	if _, err := pool.Exec(ctx, `insert into sessions (user_id, token, expires_at) values ($1, $2, now() + interval '8 hours')`, userID, c.Token); err != nil {
 		t.Fatal(err)
 	}
-	store := &Store{DB: db.New(pool), Secret: f.Secret, Names: Names(false)}
+	// A clock with nanoseconds, as on Linux. PostgreSQL stores microseconds.
+	clock := func() time.Time { return time.Now().Truncate(time.Microsecond).Add(300 * time.Nanosecond) }
+	store := &Store{DB: db.New(pool), Secret: f.Secret, Names: Names(false), Now: clock}
 	req := httptest.NewRequest("GET", "/api/auth/get-session", nil)
 	req.Header.Set("Cookie", c.CookieName+"="+c.CookieValue)
 	rec := httptest.NewRecorder()
@@ -213,7 +228,10 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 	if time.Until(got.Session.ExpiresAt) < 7*time.Hour+50*time.Minute {
 		t.Fatal("session was not refreshed")
 	}
-	if sc := rec.Header().Get("Set-Cookie"); !strings.HasPrefix(sc, c.CookieName+"="+c.CookieValue+"; Max-Age=28800") {
+	// The stored end is rounded down, so the cookie may end a little earlier than
+	// the eight hours, but never later.
+	sc := rec.Header().Get("Set-Cookie")
+	if age := cookieMaxAge(t, sc); !strings.HasPrefix(sc, c.CookieName+"="+c.CookieValue+"; Max-Age=") || age > 28800 || age < 28795 {
 		t.Fatalf("refresh cookie %q", sc)
 	}
 
@@ -232,23 +250,10 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 	if time.Until(got.Session.ExpiresAt) > 46*time.Minute {
 		t.Fatalf("capped expires_at was not bounded by absolute_expires_at: %v", got.Session.ExpiresAt)
 	}
-	sc := rec.Header().Get("Set-Cookie")
-	if sc == "" || strings.Contains(sc, "Max-Age=28800") {
-		t.Fatalf("expected capped Max-Age, got %q", sc)
+	sc = rec.Header().Get("Set-Cookie")
+	if maxAge := cookieMaxAge(t, sc); maxAge < 2500 || maxAge > 2700 {
+		t.Fatalf("expected capped Max-Age near 2700s, got %d (%q)", maxAge, sc)
 	}
-	var maxAge int
-	if _, rest, ok := strings.Cut(sc, "Max-Age="); !ok {
-		t.Fatalf("missing Max-Age in %q", sc)
-	} else {
-		val, _, _ := strings.Cut(rest, ";")
-		for _, ch := range val {
-			if ch < '0' || ch > '9' {
-				t.Fatalf("invalid Max-Age %q in %q", val, sc)
-			}
-			maxAge = maxAge*10 + int(ch-'0')
-		}
-	}
-	_ = maxAge
 
 	// Impersonation sessions must never slide/extend even when dont_remember is absent,
 	// and must stop working immediately if the impersonator becomes banned or disabled.
@@ -285,9 +290,6 @@ values ($1, $2, $3, $3, $4)`, userID, impTok, impExp, adminID); err != nil {
 	got, err = store.Get(ctx, impRec, impReq, Options{})
 	if err != nil || got != nil {
 		t.Fatalf("impersonation session remained valid after impersonator was banned: got=%+v err=%v", got, err)
-	}
-	if maxAge < 2500 || maxAge > 2705 {
-		t.Fatalf("expected capped Max-Age near 2700s, got %d (%q)", maxAge, sc)
 	}
 
 	// Banned user => no session.
