@@ -179,6 +179,12 @@ func TestApplyClientReportPreferences(t *testing.T) {
 	if parsed.Typography.PageSize != "LETTER" {
 		t.Fatal(string(out))
 	}
+	emptySize := json.RawMessage(`{"typography":{"pageSize":""}}`)
+	out, changed = ApplyClientReportPreferences(emptySize, map[string]any{"pageSize": "LETTER"})
+	_ = json.Unmarshal(out, &parsed)
+	if !changed || parsed.Typography.PageSize != "LETTER" {
+		t.Fatalf("empty-string pageSize: changed=%v out=%s", changed, string(out))
+	}
 }
 
 func TestParseAttackMappings(t *testing.T) {

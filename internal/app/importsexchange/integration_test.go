@@ -1021,3 +1021,110 @@ from finding_templates where id = $1`, templateID).Scan(
 		t.Fatalf("updated template fields not persisted: exec=%q tags=%v mappings=%s", tExec, tTags, tMappings)
 	}
 }
+
+func TestRedAndPurpleTeamRunbooksMigrationExportAndImport(t *testing.T) {
+	f := newFixture(t)
+	orgA := f.org("Runbooks A")
+	orgB := f.org("Runbooks B")
+	adminA := authz.Actor{OrganisationID: orgA, UserID: f.user(orgA, "organisation_owner"), Role: "organisation_owner"}
+	adminB := authz.Actor{OrganisationID: orgB, UserID: f.user(orgB, "organisation_owner"), Role: "organisation_owner"}
+
+	rawLib, err := os.ReadFile("../tooling/seed/data/runbook-library.json")
+	if err != nil {
+		t.Fatalf("read runbook-library.json: %v", err)
+	}
+	var lib []struct {
+		Name            string   `json:"name"`
+		Description     string   `json:"description"`
+		AssessmentTypes []string `json:"assessmentTypes"`
+		Tags            []string `json:"tags"`
+		Steps           []struct {
+			Title            string  `json:"title"`
+			Procedure        string  `json:"procedure"`
+			Objective        *string `json:"objective"`
+			ExpectedEvidence *string `json:"expectedEvidence"`
+			Required         *bool   `json:"required"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(rawLib, &lib); err != nil {
+		t.Fatal(err)
+	}
+
+	wanted := map[string]int{
+		"Red Team Exercise (ATT&CK Operations & Governance)":     12,
+		"Purple Team Exercise (Detection Validation & Coverage)": 11,
+	}
+	inserted := 0
+	for _, item := range lib {
+		wantSteps, ok := wanted[item.Name]
+		if !ok {
+			continue
+		}
+		if len(item.Steps) != wantSteps {
+			t.Fatalf("%q has %d steps, want %d", item.Name, len(item.Steps), wantSteps)
+		}
+		var tplID string
+		if err := f.pool.QueryRow(f.ctx, `insert into runbook_templates (organisation_id, name, description, assessment_types, tags, version, status, created_by)
+values ($1, $2, $3, $4, $5, 1, 'published', $6) returning id::text`,
+			orgA, item.Name, item.Description, item.AssessmentTypes, item.Tags, adminA.UserID).Scan(&tplID); err != nil {
+			t.Fatal(err)
+		}
+		for i, st := range item.Steps {
+			req := true
+			if st.Required != nil {
+				req = *st.Required
+			}
+			f.exec(`insert into runbook_template_steps (organisation_id, template_id, position, title, objective, procedure, expected_evidence, required)
+values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				orgA, tplID, i+1, st.Title, st.Objective, st.Procedure, st.ExpectedEvidence, req)
+		}
+		inserted++
+	}
+	if inserted != 2 {
+		t.Fatalf("inserted %d target runbooks from library, want 2", inserted)
+	}
+
+	var exported Export
+	if err := f.deps.DB.WithTenant(f.ctx, orgA, func(ctx context.Context) error {
+		var err error
+		exported, err = f.svc.ExportOrganisation(ctx, adminA, "migration")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same-organisation re-import is clean and idempotent.
+	sameCounts, err := f.svc.ImportOrganisationBundle(f.ctx, adminA, exported.JSON)
+	if err != nil {
+		t.Fatalf("same-org re-import: %v", err)
+	}
+	if sameCounts.Runbooks != 2 {
+		t.Fatalf("same-org counts = %+v, want 2 runbooks", sameCounts)
+	}
+
+	// Cross-organisation handover import into orgB preserves both templates and all 23 steps.
+	handoverCounts, err := f.svc.ImportOrganisationBundleWithOptions(f.ctx, adminB, exported.JSON, ImportOptions{AllowDifferentOrganisation: true})
+	if err != nil {
+		t.Fatalf("cross-org import: %v", err)
+	}
+	if handoverCounts.Runbooks != 2 {
+		t.Fatalf("cross-org counts = %+v, want 2 runbooks", handoverCounts)
+	}
+
+	for name, wantSteps := range wanted {
+		var stepCount int
+		var hasObjective, hasEvidence bool
+		var types []string
+		if err := f.pool.QueryRow(f.ctx, `select rt.assessment_types,
+  (select count(*)::int from runbook_template_steps s where s.template_id = rt.id),
+  exists (select 1 from runbook_template_steps s where s.template_id = rt.id and coalesce(s.objective, '') <> ''),
+  exists (select 1 from runbook_template_steps s where s.template_id = rt.id and coalesce(s.expected_evidence, '') <> '')
+from runbook_templates rt
+where rt.organisation_id = $1 and rt.name = $2`, orgB, name).Scan(&types, &stepCount, &hasObjective, &hasEvidence); err != nil {
+			t.Fatalf("query imported %q in orgB: %v", name, err)
+		}
+		if stepCount != wantSteps || !hasObjective || !hasEvidence || len(types) != 1 {
+			t.Fatalf("imported %q in orgB: steps=%d obj=%v ev=%v types=%v", name, stepCount, hasObjective, hasEvidence, types)
+		}
+	}
+}

@@ -81,6 +81,7 @@ export function ReportLayoutEditor({
   children,
   starters,
   customCss = "",
+  allowDefaultPageSize = true,
 }: {
   initialDefinition: ReportTemplateDefinition;
   onSave: (data: Record<string, unknown>) => Promise<SaveResult>;
@@ -89,6 +90,8 @@ export function ReportLayoutEditor({
   /** Starter catalogue; when present the "Start from" select is shown. */
   starters?: Record<string, ReportTemplateDefinition>;
   customCss?: string;
+  /** When false (report drafts), hide the unset/default option and require explicit A4 or Letter. */
+  allowDefaultPageSize?: boolean;
 }) {
   const [definition, setDefinition] = useState(initialDefinition);
   const [generation, setGeneration] = useState(0);
@@ -299,6 +302,40 @@ export function ReportLayoutEditor({
                 }))
               }
             />
+          </label>
+          <label className="text-sm">
+            Page size
+            <select
+              className={field}
+              value={
+                allowDefaultPageSize
+                  ? (definition.typography.pageSize ?? "")
+                  : definition.typography.pageSize === "LETTER"
+                    ? "LETTER"
+                    : "A4"
+              }
+              onChange={(e) => {
+                const value = e.target.value;
+                updateDefinition((d) => ({
+                  ...d,
+                  typography: {
+                    ...d.typography,
+                    pageSize:
+                      value === "A4" || value === "LETTER"
+                        ? value
+                        : allowDefaultPageSize
+                          ? undefined
+                          : "A4",
+                  },
+                }));
+              }}
+            >
+              {allowDefaultPageSize ? (
+                <option value="">Default (A4, or client preference)</option>
+              ) : null}
+              <option value="A4">A4</option>
+              <option value="LETTER">Letter</option>
+            </select>
           </label>
         </div>
       </details>

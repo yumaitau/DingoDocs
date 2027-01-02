@@ -785,9 +785,10 @@ export function ClientPage() {
               Report and retention defaults
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Page size and redaction fill empty report templates. Day counts
-              set retain-until on new evidence, findings, reports, and
-              engagements. Finding due dates come from SLA policies.
+              Page size and redaction fill report templates that leave them
+              unset (new reports default to A4). Day counts set retain-until on
+              new evidence, findings, reports, and engagements. Finding due
+              dates come from SLA policies.
             </p>
           </div>
           {canManageContacts ? (

@@ -20,6 +20,11 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 - **The sign-in secret can be changed without locking anybody out**, also with several servers. The old one is accepted beside the new one, and `dingodocs reencrypt-auth-secrets` finishes the change.
 - Migrations `0027` and `0028` are required. See the [upgrade notes](docs/upgrade.md).
 
+### A4 reports, and runbooks for red and purple teams
+
+- **New reports use A4** when neither the template nor the client names a page size. Existing reports and their revisions, saved templates with **Letter** and clients with **Letter** stay as they are. The layout editor has a **Page size** choice under **Branding and page text**.
+- **Two new runbooks**, for red team and purple team exercises, in the library that comes with a demo installation. They lead through scope and rules, the operation log, deconfliction, detection, cleanup and the report. They describe how authorised work is agreed and recorded, and contain no attack instructions. Existing organisations are not changed. See the [upgrade notes](docs/upgrade.md#a4-reports-and-runbooks-for-red-and-purple-teams-no-migration).
+
 ### Platform administration, session revocation and sign-in lockout
 
 - **Platform administrator auditing and alerts:** Every platform administrator action (`list-users`, `get-user`, `create-user`, `update-user`, `set-role`, `ban-user`, `unban-user`, `set-user-password`, `remove-user`, `list-user-sessions`, `revoke-user-session`, `revoke-user-sessions`, `impersonate-user`, and `stop-impersonating`) records its own `platform_admin.*` audit event with request metadata. State-changing and impersonation actions also notify other active platform administrators in-app and asynchronously by email when mail delivery is configured. Removing or banning the last active platform administrator and enabling two-factor authentication without a verified authenticator are refused.

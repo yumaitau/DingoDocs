@@ -878,6 +878,11 @@ func LayoutFromReport(m *DocumentModel) TemplateDefinition {
 		sections = append(sections, d)
 	}
 	showPages := m.Theme.ShowPageNumbers
+	pageSize := m.Theme.PageSize
+	if deref(pageSize) == "" {
+		// Legacy stored models without theme.pageSize (or with empty string) rendered as US Letter.
+		pageSize = ptr("LETTER")
+	}
 	return TemplateDefinition{
 		Exam:     m.Exam,
 		Sections: sections,
@@ -890,7 +895,7 @@ func LayoutFromReport(m *DocumentModel) TemplateDefinition {
 			LogoURL:          m.LogoDataURI,
 			ClientLogoURL:    m.ClientLogoDataURI,
 		},
-		Typography:     Typography{BodyFont: m.Theme.BodyFont, HeadingFont: m.Theme.HeadingFont, BodySize: m.Theme.BodySize},
+		Typography:     Typography{BodyFont: m.Theme.BodyFont, HeadingFont: m.Theme.HeadingFont, BodySize: m.Theme.BodySize, PageSize: pageSize},
 		Header:         PageHeader{Left: m.Theme.HeaderLeft, Right: m.Theme.HeaderRight},
 		Footer:         PageFooter{Left: m.Theme.FooterLeft, ShowPageNumbers: &showPages},
 		Watermark:      m.Theme.Watermark,

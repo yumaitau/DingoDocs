@@ -439,6 +439,14 @@ Checked with Go tests against PostgreSQL 16 and with web tests, using invented a
 - **In a browser:** Chromium with a one minute limit. Two and a half minutes of typing kept both tabs signed in with four small requests, and the text was saved. After 75 seconds away, both tabs were at sign-in and the server session was gone. A save after the session had ended kept the text, and worked after signing in in another tab. A passkey without a PIN check did not count and said so; one with a check opened the workspace. Passkeys were simulated by the browser. The warning before the idle limit appeared without taking the focus; **Stay signed in** and any key kept the page and its text. When the limit was lowered from eight hours to 15 minutes under Settings, an untouched page knew it after three minutes. A page closed without keeping text after 32 seconds when its session had been revoked (one minute limit), and at once when somebody else signed in in another tab, who stayed signed in.
 - **Not checked:** other browsers, screen readers, real security keys, real identity providers, and a deployment with several servers. Unsaved text is lost when somebody is signed out for being away, when a page's own refresh finds the session ended, and on some forms when an organisation starts to require MFA.
 
+## A4 reports, and runbooks for red and purple teams (2 January 2027)
+
+Checked with Go tests against PostgreSQL 16 and with web tests.
+
+- **Page size:** new reports from all four built-in starters were A4 in PDF, Word and the print style of HTML. Templates, clients and stored reports with Letter stayed Letter, also through a refresh, an edit and a new revision, and so did older reports that name no size.
+- **Runbooks:** both were added once, also when the seed ran again or an earlier template had been archived. They were attached to engagements of their kind, a step was completed, and they survived an organisation export and import with all goals and expected evidence.
+- **Not checked:** printing on paper, and a real exercise with these runbooks.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

@@ -790,6 +790,9 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 	primary := safeHex(readableOnWhite("#"+bars), "174B6B")
 	accent := safeHex(readableOnWhite("#"+safeHex(m.Theme.AccentColour, "D59B2D")), "D59B2D")
 	const muted = "53616D"
+	// Older stored report models that omitted theme.pageSize rendered as US
+	// Letter; preserve that fallback while newly built reports explicitly set
+	// theme.pageSize (defaulting to A4).
 	size := docxPageSizes["LETTER"]
 	if deref(m.Theme.PageSize) == "A4" {
 		size = docxPageSizes["A4"]

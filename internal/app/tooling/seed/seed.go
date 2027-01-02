@@ -175,15 +175,16 @@ values `+strings.Join(values, ", "), args.Values()...); err != nil {
 }
 
 // SeedRunbookLibrary mirrors seedRunbookLibrary(tx, organisationId,
-// createdBy): one published template per library entry unless an
-// unarchived template with the same name exists. Returns (inserted, total).
+// createdBy): one published template per library entry unless a
+// template with the same name already exists (including archived ones).
+// Returns (inserted, total).
 func SeedRunbookLibrary(ctx context.Context, q db.Querier, organisationID, createdBy string) (int, int, error) {
 	library := RunbookLibrary()
 	inserted := 0
 	for _, item := range library {
 		var existing string
 		err := q.QueryRow(ctx, `select id from runbook_templates
-where organisation_id = $1 and name = $2 and archived_at is null limit 1`, organisationID, item.Name).Scan(&existing)
+where organisation_id = $1 and name = $2 limit 1`, organisationID, item.Name).Scan(&existing)
 		if err == nil {
 			continue
 		}

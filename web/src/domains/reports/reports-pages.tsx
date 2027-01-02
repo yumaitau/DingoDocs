@@ -2000,6 +2000,7 @@ export function EditReportPage() {
             }}
             submitLabel="Save report draft"
             customCss={data.customCss}
+            allowDefaultPageSize={false}
           >
             <input type="hidden" name="versionId" value={data.versionId} />
             <input

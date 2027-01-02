@@ -207,6 +207,9 @@ func (d *pdfDoc) markHeading() {
 // RenderPDF renders the model to PDF bytes.
 func RenderPDF(m *DocumentModel) ([]byte, error) {
 	m = printableModel(m)
+	// Older stored report models that omitted theme.pageSize rendered as US
+	// Letter; preserve that fallback while newly built reports explicitly set
+	// theme.pageSize (defaulting to A4).
 	sizeKey := "LETTER"
 	if deref(m.Theme.PageSize) == "A4" {
 		sizeKey = "A4"

@@ -658,8 +658,10 @@ func mergeTemplateSwitch(current, fresh, baseline *DocumentModel, currentTerms, 
 			current.Theme.HeadingFont, current.Theme.BodyFont, current.Theme.BodySize,
 			next.Theme.HeadingFont, next.Theme.BodyFont, next.Theme.BodySize))
 	}
-	if deref(current.Theme.PageSize) != deref(next.Theme.PageSize) {
-		addStyle(fmt.Sprintf("Page size: %s -> %s", orDefault(deref(current.Theme.PageSize), "LETTER"), orDefault(deref(next.Theme.PageSize), "LETTER")))
+	curPageSize := orDefault(deref(current.Theme.PageSize), "LETTER")
+	nextPageSize := orDefault(deref(next.Theme.PageSize), "LETTER")
+	if curPageSize != nextPageSize {
+		addStyle(fmt.Sprintf("Page size: %s -> %s", curPageSize, nextPageSize))
 	}
 	if current.Theme.ShowPageNumbers != next.Theme.ShowPageNumbers {
 		addStyle("Page numbering updated")

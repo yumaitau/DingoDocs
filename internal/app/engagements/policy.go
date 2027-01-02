@@ -41,7 +41,7 @@ func ApplyClientReportPreferences(definition json.RawMessage, preferences map[st
 	variables, _ := def["variables"].(map[string]any)
 	current, _ := typography["pageSize"].(string)
 	nextPageSize := current
-	if _, has := typography["pageSize"]; !has || typography["pageSize"] == nil {
+	if current == "" {
 		nextPageSize = pageSize
 	}
 	currentTerms := ""

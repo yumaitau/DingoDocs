@@ -489,6 +489,13 @@ func ValidateTemplate(raw []byte) (*TemplateDefinition, error) {
 	if def.Typography.BodySize < 8 || def.Typography.BodySize > 16 {
 		return nil, invalid("Report body text must be between 8 and 16 points")
 	}
+	if def.Typography.PageSize != nil {
+		if *def.Typography.PageSize == "" {
+			def.Typography.PageSize = nil
+		} else if *def.Typography.PageSize != "A4" && *def.Typography.PageSize != "LETTER" {
+			return nil, invalid("Report page size must be A4 or LETTER")
+		}
+	}
 	return &def, nil
 }
 
@@ -681,7 +688,7 @@ func applyClientPreferences(def *TemplateDefinition, prefs map[string]any) {
 			}
 		}
 	}
-	if def.Typography.PageSize == nil {
+	if deref(def.Typography.PageSize) == "" {
 		def.Typography.PageSize = pageSize
 	}
 	terms := strings.Join(clientTerms, ",")
@@ -1128,9 +1135,9 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 	if branding.PreparedBy != nil && *branding.PreparedBy != "" {
 		contacts = append(contacts, ContactRow{Role: "Prepared by", Name: *branding.PreparedBy, Email: branding.ContactEmail})
 	}
-	pageSize := "LETTER"
-	if deref(def.Typography.PageSize) == "A4" {
-		pageSize = "A4"
+	pageSize := "A4"
+	if deref(def.Typography.PageSize) == "LETTER" {
+		pageSize = "LETTER"
 	}
 	showPages := true
 	if def.Footer.ShowPageNumbers != nil {
@@ -1539,6 +1546,10 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		}
 		next.Theme.FooterLeft = def.Footer.Left
 		next.Theme.CustomCSS = customCSS
+		if def.Typography.PageSize != nil && (*def.Typography.PageSize == "A4" || *def.Typography.PageSize == "LETTER") {
+			ps := *def.Typography.PageSize
+			next.Theme.PageSize = &ps
+		}
 		if title != nil && *title != r.Title {
 			next.Title = RedactReportText(*title, v.RedactionTerms)
 			for i, row := range next.DocumentControl {
@@ -1783,6 +1794,16 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			redactDocumentMetadata(content, terms)
 			if err := s.attachRecords(ctx, a.OrganisationID, e.ID, content, nil, terms); err != nil {
 				return err
+			}
+		} else {
+			// Preserve an existing report's paper size across revisions so
+			// previously issued US Letter reports (including legacy ones stored
+			// without theme.pageSize or with an empty string) do not silently
+			// flip to A4.
+			if ps := deref(previous.Theme.PageSize); ps == "A4" || ps == "LETTER" {
+				content.Theme.PageSize = &ps
+			} else if ps == "" {
+				content.Theme.PageSize = ptr("LETTER")
 			}
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = 'superseded' where id = $1 and organisation_id = $2`, current.ID, a.OrganisationID); err != nil {

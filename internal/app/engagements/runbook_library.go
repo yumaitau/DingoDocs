@@ -52,7 +52,7 @@ func SeedRunbookLibrary(ctx context.Context, q db.Querier, organisationID, creat
 	library := RunbookLibrary()
 	for _, item := range library {
 		var existing string
-		err := q.QueryRow(ctx, `select id from runbook_templates where organisation_id = $1 and name = $2 and archived_at is null limit 1`,
+		err := q.QueryRow(ctx, `select id from runbook_templates where organisation_id = $1 and name = $2 limit 1`,
 			organisationID, item.Name).Scan(&existing)
 		if err == nil {
 			continue

@@ -667,5 +667,175 @@
         "procedure": "Prioritise issues by process safety impact, not only CVSS."
       }
     ]
+  },
+  {
+    "name": "Red Team Exercise (ATT&CK Operations & Governance)",
+    "description": "Governance and operation-logging checklist for authorised red team exercises, organised by MITRE ATT&CK phases and mapped to DingoDocs Timeline, Deconfliction, Cleanup, Evidence, and Reports.",
+    "assessmentTypes": [
+      "Red Team Exercise"
+    ],
+    "tags": [
+      "red-team",
+      "mitre-attack",
+      "oplog",
+      "deconfliction",
+      "cleanup"
+    ],
+    "steps": [
+      {
+        "title": "Exercise planning and objectives",
+        "objective": "Establish authorised objectives, exclusions, team roles, and delivery dates before work starts.",
+        "procedure": "Confirm objectives, constraints, testing dates, and reporting deadline on the engagement Overview (Edit details), assign operators and reviewers on Team, and record in-scope targets under Scope for two-person approval.",
+        "expectedEvidence": "Approved Scope version and completed engagement objectives and constraints."
+      },
+      {
+        "title": "Rules of Engagement verification and testing windows",
+        "objective": "Ensure approved source addresses and testing windows are recorded in a form DingoDocs can compare.",
+        "procedure": "Enter authorised source addresses (single IPs, CIDRs, or ranges), permitted testing windows with explicit days, 24-hour times, and time zones, emergency stop contacts, and escalation steps under Rules of Engagement, then obtain independent approval.",
+        "expectedEvidence": "Approved Rules of Engagement version with structured source addresses and permitted times."
+      },
+      {
+        "title": "Reconnaissance and resource readiness (ATT&CK: Reconnaissance / Resource Development)",
+        "objective": "Verify operational infrastructure matches approved Rules of Engagement and document baseline context.",
+        "procedure": "Confirm authorised source hosts match the approved Rules of Engagement, record baseline environmental observations in Notes, and upload written authorisation or readiness records to Evidence with the appropriate classification.",
+        "expectedEvidence": "Baseline Notes entries and classified readiness records in Evidence."
+      },
+      {
+        "title": "Initial Access and Execution logging (ATT&CK: Initial Access / Execution)",
+        "objective": "Maintain an accurate, auditable record of authorised operational activity as it happens.",
+        "procedure": "After each authorised action, add a Timeline entry under Log entering the start time (and End time under Red-team oplog and detection details) in your DingoDocs profile time zone (or UTC ISO-8601 when logging via API, MCP, or CSV; DingoDocs stores and exports timestamps in UTC), along with a concise activity summary, top-level ATT&CK IDs, and the responsible operator, source and destination hosts, and tool name under Red-team oplog and detection details. Keep credentials and secrets out of log fields and link supporting files from Evidence.",
+        "expectedEvidence": "Timeline entries with operator, hosts, timestamps stored in UTC, ATT&CK IDs, and linked Evidence."
+      },
+      {
+        "title": "Persistence and artefact registration (ATT&CK: Persistence)",
+        "objective": "Track every test artefact placed in client systems so nothing is left behind after the exercise.",
+        "procedure": "Whenever an authorised test places a file, account, persistence entry, or configuration change on a client system, record it immediately on the Cleanup tab with type, host, exact path or identifier, placement time, and links to the related Timeline entry and Evidence files.",
+        "expectedEvidence": "Cleanup items recorded with Left in place status, host, identifier, and linked Timeline entries."
+      },
+      {
+        "title": "Privilege Escalation, Credential Access, and Discovery records (ATT&CK: Privilege Escalation / Credential Access / Discovery)",
+        "objective": "Document authorised access changes and discovery outcomes with traceable evidence.",
+        "procedure": "Log each authorised discovery or privilege-boundary milestone in Timeline with ATT&CK technique IDs, capture redacted proof in Evidence without storing raw credentials or plaintext secrets, and open draft Findings for confirmed control weaknesses.",
+        "expectedEvidence": "Timeline entries, redacted Evidence files, and draft Findings mapped to ATT&CK techniques."
+      },
+      {
+        "title": "Lateral Movement and Collection tracking (ATT&CK: Lateral Movement / Collection)",
+        "objective": "Keep host-to-host activity traceable to approved scope and asset records.",
+        "procedure": "Record every authorised movement between systems and objective-verification step in Timeline with source and destination hosts, add or link affected systems under Assets, and confirm each action remains within approved Scope and Rules of Engagement.",
+        "expectedEvidence": "Updated Assets list and Timeline entries linking source and destination hosts."
+      },
+      {
+        "title": "Live deconfliction and rules verification",
+        "objective": "Confirm operations stay within approved boundaries and support defender deconfliction.",
+        "procedure": "Review Timeline -> Deconfliction regularly to confirm entries are within the approved Rules of Engagement, investigate and correct any entries marked Not checked or outside the rules (escalating true deviations per the Rules of Engagement), and export Download deconfliction CSV for authorised white-cell or defender review.",
+        "expectedEvidence": "Reviewed Deconfliction status with discrepancies resolved and deconfliction CSV export audited."
+      },
+      {
+        "title": "Objective completion and defender response notes (ATT&CK: Impact / Exfiltration — authorised proof only)",
+        "objective": "Record agreed objective proof and any confirmed defender detections without exceeding impact boundaries.",
+        "procedure": "Capture minimum authorised proof of objective completion in Evidence and Notes, and record any alerts, blocks, or detection times confirmed by the client's defenders on the relevant Timeline entries.",
+        "expectedEvidence": "Objective proof in Evidence and confirmed defender response notes on Timeline entries."
+      },
+      {
+        "title": "Artefact removal and Cleanup verification",
+        "objective": "Confirm every recorded test artefact is removed and independently verified before closing the exercise.",
+        "procedure": "Coordinate removal of each item on the Cleanup tab, update status from Left in place to Removed (with remover and time) and then Verified removed (with verifier and time), attach confirmation proof in Evidence, and have an approver mark confirmed items Client visible for reporting and the portal.",
+        "expectedEvidence": "All Cleanup items marked Verified removed with verifier, timestamp, and Client visible release where appropriate."
+      },
+      {
+        "title": "Draft findings and evidence curation",
+        "objective": "Ensure every finding and supporting file completes independent review before reporting.",
+        "procedure": "Finalise all draft Findings with executive summary, technical detail, remediation, affected Assets, ATT&CK mappings, and linked Evidence, verify file classifications under Evidence, and move findings through independent peer review and QA approval.",
+        "expectedEvidence": "QA-approved Findings and reviewed Evidence classifications."
+      },
+      {
+        "title": "Red team reporting and debrief",
+        "objective": "Deliver an approved red team report covering narrative, findings, and verified cleanup.",
+        "procedure": "Create a report under Reports using a template based on the Red team exercise starter (which includes the cleanup block), run Refresh findings to pull current findings and released Cleanup items, complete peer and QA review, run Queue generation for final exports, publish, and share via Client Portal.",
+        "expectedEvidence": "Published red team report with verified PDF/DOCX exports and Client Portal handover."
+      }
+    ]
+  },
+  {
+    "name": "Purple Team Exercise (Detection Validation & Coverage)",
+    "description": "Collaborative red-and-blue exercise checklist for validating telemetry, recording confirmed detection outcomes, reviewing ATT&CK coverage, and reporting engineering follow-ups in DingoDocs.",
+    "assessmentTypes": [
+      "Purple Team Exercise"
+    ],
+    "tags": [
+      "purple-team",
+      "mitre-attack",
+      "detection",
+      "deconfliction",
+      "blue-team"
+    ],
+    "steps": [
+      {
+        "title": "Joint exercise planning and scenario matrix",
+        "objective": "Align red and blue teams on target ATT&CK techniques, telemetry sources, and exercise schedule.",
+        "procedure": "Record exercise objectives, constraints, dates, and reporting deadline on the engagement Overview (Edit details), assign red and blue participants on Team, and capture the agreed scenario list and owners in Notes and Tasks.",
+        "expectedEvidence": "Completed engagement Overview details, Team roster, and planned scenario Tasks or Notes."
+      },
+      {
+        "title": "Scope and Rules of Engagement confirmation",
+        "objective": "Approve in-scope systems, authorised sources, and testing windows before running scenarios.",
+        "procedure": "List in-scope hosts and monitored environments under Scope and complete two-person approval (enforced by DingoDocs). Document approved source addresses, structured testing windows with time zones, and stop contacts under Rules of Engagement, and have a second authorised reviewer review and approve the Rules of Engagement version before testing starts.",
+        "expectedEvidence": "Approved Scope and Rules of Engagement versions."
+      },
+      {
+        "title": "Telemetry baseline and evidence preparation",
+        "objective": "Confirm participating log pipelines and evidence handling rules before testing begins.",
+        "procedure": "Record participating systems and telemetry sources in Assets, confirm with defenders which SIEM queues and endpoint consoles are in scope, and verify Evidence upload classifications for screenshots and log exports.",
+        "expectedEvidence": "Asset inventory and agreed Evidence classification rules."
+      },
+      {
+        "title": "Agreed scenario execution and operation logging",
+        "objective": "Record every agreed test scenario accurately with timestamps and MITRE ATT&CK technique IDs.",
+        "procedure": "As each agreed scenario runs, log an entry under Timeline (Log) entering start and end times in your DingoDocs profile time zone (or UTC ISO-8601 when logging via API, MCP, or CSV; DingoDocs stores and exports timestamps in UTC), with a concise summary, exact top-level ATT&CK IDs, and operator, source and destination hosts, and tool name under Red-team oplog and detection details, linking supporting screenshots or telemetry excerpts from Evidence.",
+        "expectedEvidence": "Timeline entries with timestamps stored in UTC, hosts, ATT&CK IDs, and linked Evidence."
+      },
+      {
+        "title": "Defender verification and detection outcome recording",
+        "objective": "Record factual detection outcomes confirmed by the defending team for every logged scenario.",
+        "procedure": "Once defenders confirm what their tooling observed, update each Timeline entry under Red-team oplog and detection details with the confirmed detection outcome (Detected, Alerted, Blocked, Missed, or Not tested), time to detect in seconds where applicable, and factual detection notes citing alert IDs or log sources.",
+        "expectedEvidence": "Timeline entries updated with defender-confirmed detection outcomes, times to detect, and detection notes."
+      },
+      {
+        "title": "Defender deconfliction and rules audit",
+        "objective": "Verify exercise traffic against approved Rules of Engagement and supply a clean UTC reference for defenders.",
+        "procedure": "Inspect Timeline -> Deconfliction to verify entries match approved source addresses and permitted times, correct any recording mistakes, and use Download deconfliction CSV when defenders need a UTC deconfliction table without commands, output, or narrative notes.",
+        "expectedEvidence": "Clean Deconfliction review and audited deconfliction CSV export when shared."
+      },
+      {
+        "title": "Detection coverage review",
+        "objective": "Review aggregate outcomes, median detection time, and technique gaps with both teams.",
+        "procedure": "Open Timeline -> Detection to review outcome totals, median time to detect, and Coverage by ATT&CK technique (ordered with missed techniques first). Confirm no executed scenario was left Not recorded unintentionally and remove duplicate log entries.",
+        "expectedEvidence": "Reviewed Detection coverage summary with all executed scenarios classified."
+      },
+      {
+        "title": "Iterative tuning and re-validation",
+        "objective": "Capture before-and-after evidence when defenders tune rules or logging during the exercise.",
+        "procedure": "When defenders deploy a rule or telemetry improvement and request a re-test, record the re-validation as a new Timeline entry with updated detection outcome and time to detect, and upload confirmation screenshots or log excerpts to Evidence.",
+        "expectedEvidence": "Follow-up Timeline entries and Evidence showing validated detection improvements."
+      },
+      {
+        "title": "Control gaps, engineering follow-ups, and Cleanup",
+        "objective": "Convert validated telemetry blind spots into actionable findings and ensure test artefacts are cleared.",
+        "procedure": "Author draft Findings for confirmed prevention or detection gaps mapped to ATT&CK techniques, assign detection-engineering follow-up items in Tasks, and record and verify removal of any temporary test files, accounts, or config changes under Cleanup.",
+        "expectedEvidence": "Draft Findings, assigned engineering Tasks, and Verified removed Cleanup items where applicable."
+      },
+      {
+        "title": "Client-visible entry review and QA approval",
+        "objective": "Ensure only reviewed findings and approved client-visible timeline entries enter the final report.",
+        "procedure": "Have an approver review and mark the agreed Timeline entries Client visible (only client-visible entries count in the report's detection scorecard) and advance all confirmed Findings through independent peer review and QA approval.",
+        "expectedEvidence": "Client-visible Timeline entries confirmed and Findings QA-approved."
+      },
+      {
+        "title": "Purple team reporting and executive handback",
+        "objective": "Publish a purple team report containing the detection scorecard, gaps, and remediation plan.",
+        "procedure": "Create a report under Reports from a template built on the Purple team exercise starter (which includes the detection block), click Refresh findings to populate Detection and telemetry scorecard and findings, review any excluded-entry notice on the report page, complete review, run Queue generation, publish, and share via Client Portal.",
+        "expectedEvidence": "Published purple team report with verified PDF/DOCX exports and Client Portal handover."
+      }
+    ]
   }
 ]

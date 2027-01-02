@@ -593,4 +593,87 @@ describe("ReportLayoutEditor", () => {
     expect(screen.getByLabelText("Block title")).toHaveValue("Login proof");
     expect(screen.getByLabelText("Upload screenshot")).toBeInTheDocument();
   });
+
+  it("shows page size control, defaults unset templates to A4 default, and preserves explicit Letter", async () => {
+    const saved: Array<{ typography: { pageSize?: string } }> = [];
+    const unsetDef = sampleDefinition({
+      typography: { bodyFont: "Arial", headingFont: "Arial", bodySize: 11 },
+    });
+
+    render(
+      <ReportLayoutEditor
+        initialDefinition={unsetDef}
+        onSave={async (payload) => {
+          saved.push(
+            JSON.parse(String(payload.definition)) as {
+              typography: { pageSize?: string };
+            },
+          );
+        }}
+        submitLabel="Save template"
+      />,
+    );
+
+    const select = screen.getByLabelText("Page size") as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "",
+      "A4",
+      "LETTER",
+    ]);
+    expect(select).toHaveValue("");
+    fireEvent.change(select, { target: { value: "LETTER" } });
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].typography.pageSize).toBe("LETTER");
+
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1].typography.pageSize).toBeUndefined();
+  });
+
+  it("hides the blank default page size option when allowDefaultPageSize is false", async () => {
+    const saved: Array<{ typography: { pageSize?: string } }> = [];
+    const reportDef = sampleDefinition({
+      typography: {
+        bodyFont: "Arial",
+        headingFont: "Arial",
+        bodySize: 11,
+        pageSize: "A4",
+      },
+    });
+
+    render(
+      <ReportLayoutEditor
+        initialDefinition={reportDef}
+        allowDefaultPageSize={false}
+        onSave={async (payload) => {
+          saved.push(
+            JSON.parse(String(payload.definition)) as {
+              typography: { pageSize?: string };
+            },
+          );
+        }}
+        submitLabel="Save report draft"
+      />,
+    );
+
+    const select = screen.getByLabelText("Page size") as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "A4",
+      "LETTER",
+    ]);
+    expect(select).toHaveValue("A4");
+
+    fireEvent.change(select, { target: { value: "LETTER" } });
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].typography.pageSize).toBe("LETTER");
+  });
 });

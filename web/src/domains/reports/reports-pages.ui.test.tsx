@@ -612,6 +612,12 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     fireEvent.change(await screen.findByLabelText(/^Report title/), {
       target: { value: "Q4 API Penetration Test" },
     });
+    const pageSizeSelect = screen.getByLabelText(
+      "Page size",
+    ) as HTMLSelectElement;
+    expect(
+      Array.from(pageSizeSelect.options).map((option) => option.value),
+    ).toEqual(["A4", "LETTER"]);
     fireEvent.submit(
       screen.getByRole("form", { name: "Report layout editor" }),
     );
