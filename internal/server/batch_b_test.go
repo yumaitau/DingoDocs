@@ -395,3 +395,24 @@ from audit_events where request_id = 'refhard-1xx' and action = 'access.refused'
 		t.Fatalf("disconnect refusal audit count = %d, want 1", discCount)
 	}
 }
+
+func TestRefusalsAreCountedByClientBehindAProxy(t *testing.T) {
+	for _, c := range []struct{ remote, forwarded, want string }{
+		{"203.0.113.9:5000", "", "203.0.113.9"},
+		{"203.0.113.9:5000", "198.51.100.7", "203.0.113.9"}, // no proxy of ours
+		{"10.0.0.2:5000", "", "10.0.0.2"},
+		{"10.0.0.2:5000", "198.51.100.7", "198.51.100.7"},
+		{"10.0.0.2:5000", "1.1.1.1, 198.51.100.7", "198.51.100.7"}, // the first entry is made up
+		{"127.0.0.1:5000", "garbage", "127.0.0.1"},
+		{"[::1]:5000", "2001:db8:1:2:3:4:5:6", "2001:db8:1:2::"},
+	} {
+		r := httptest.NewRequest("GET", "/api/x", nil)
+		r.RemoteAddr = c.remote
+		if c.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", c.forwarded)
+		}
+		if got := refusalKey(r); got != c.want {
+			t.Errorf("%s with %q counts as %s, want %s", c.remote, c.forwarded, got, c.want)
+		}
+	}
+}

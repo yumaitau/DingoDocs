@@ -6,7 +6,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ### Audit log and SIEM forwarding
 
-- **The SIEM gets every audit event, also after an outage.** Events wait in a stored queue and are sent again until the SIEM confirms them, for more than a week if it can't be reached. `/api/ready` and **Audit Log** show what is waiting and when the last delivery was confirmed. `dingodocs siem-resend` sends events again that were given up. Internal HTTPS addresses are allowed.
+- **The SIEM gets every audit event, also after an outage.** Events wait in a stored queue and are sent again until the SIEM confirms them, for more than a week if it can't be reached. `/api/ready` and **Audit Log** show what is waiting and when the last delivery was confirmed. `dingodocs siem-resend` sends events again that were given up. Organisations take turns, so a large backlog of one does not delay the others. Internal HTTPS addresses are allowed.
 - **The audit log is more complete** and says more about each event, including which service key was used. An audit CSV that reaches the limit of 10,000 rows says so in the file and on the page. It has more columns, so check scripts that read it.
 - **The audit table is better protected**, and the server can run with a database account that doesn't own the tables. `dingodocs migrate` takes its own account from `MIGRATION_DATABASE_URL`.
 - Migration `0026` is required. Read the [upgrade notes](docs/upgrade.md) before you set up separate database accounts.
@@ -19,7 +19,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 - **Each organisation decides for itself which identity provider it trusts for MFA.** People in several organisations may be asked for their authenticator code in one of them.
 - **Changing a passkey or authenticator app** asks for a session signed in with a second factor, and adding or removing a passkey is in the audit log. Platform administrators can reset lost sign-in methods. Stopping an impersonation always ends it, also when the administrator has to sign in again.
 - **The sign-in secret can be changed without locking anybody out**, also with several servers. The old one is accepted beside the new one, and `dingodocs reencrypt-auth-secrets` finishes the change.
-- Migrations `0027` and `0028` are required. See the [upgrade notes](docs/upgrade.md).
+- Migrations `0027` to `0029` are required. See the [upgrade notes](docs/upgrade.md).
 
 ### A4 reports, and runbooks for red and purple teams
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 // siemReceiver answers with status until it is 0, then accepts and counts
 // every event by its ID. down refuses the connection instead.
 type siemReceiver struct {
+	mu       sync.Mutex
 	status   int
 	down     bool
 	accepted map[string]int
@@ -23,6 +25,8 @@ type siemReceiver struct {
 }
 
 func (r *siemReceiver) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tries++
 	if r.down {
 		return nil, &http.ProtocolError{ErrorString: "connection refused"}
@@ -267,5 +271,94 @@ func TestRecordStoresTextPostgreSQLWouldRefuse(t *testing.T) {
 	var target, text int
 	if err := database.Pool.QueryRow(ctx, `select octet_length(target_id), length(metadata->>'text') from audit_events where organisation_id = $1 and action = 'long.test'`, org).Scan(&target, &text); err != nil || target > maxColumnBytes || target < maxColumnBytes-4 || text != maxMetadataText {
 		t.Errorf("lengths %d and %d, %v", target, text, err)
+	}
+}
+
+// An organisation with a large backlog does not hold up the others.
+func TestSIEMDeliversOrganisationsInTurn(t *testing.T) {
+	o := newOutage(t)
+	ctx := context.Background()
+	busy, quiet := o.org, seedTestOrg(t, o.logger.DB)
+	for range 60 {
+		if err := o.logger.Record(ctx, RequestMeta{}, Event{OrganisationID: busy, Action: "busy.test", TargetType: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The quiet organisation's event, and one without an organisation, are the
+	// newest of all.
+	for _, org := range []string{quiet, ""} {
+		if err := o.logger.Record(ctx, RequestMeta{}, Event{OrganisationID: org, Action: "late.test", TargetType: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := o.logger.DB.Pool.Exec(ctx, `update siem_deliveries set available_at = case payload->>'action' when 'late.test' then $1::timestamptz else $1::timestamptz - interval '1 hour' end where status = 'queued'`, o.now); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := o.logger.ProcessSIEMOnce(ctx, 10); err != nil || n != 10 {
+		t.Fatal(n, err)
+	}
+	var late, early int
+	if err := o.logger.DB.Pool.QueryRow(ctx, `select count(*) filter (where payload->>'action' = 'late.test'), count(*) filter (where organisation_id = $1) from siem_deliveries where status = 'delivered'`, busy).Scan(&late, &early); err != nil {
+		t.Fatal(err)
+	}
+	if late != 2 || early != 8 {
+		t.Errorf("first round: %d of 2 late events and %d of the busy organisation, want 2 and 8", late, early)
+	}
+	// Two servers at once share the rest and send nothing twice.
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			for {
+				n, err := o.logger.ProcessSIEMOnce(ctx, 10)
+				if err != nil || n == 0 {
+					done <- err
+					return
+				}
+			}
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, n := range o.receiver.accepted {
+		if n != 1 {
+			t.Errorf("event %s arrived %d times", id, n)
+		}
+	}
+	if len(o.receiver.accepted) != 65 {
+		t.Errorf("%d of 65 events arrived", len(o.receiver.accepted))
+	}
+}
+
+func TestSIEMForgetsOldConfirmedDeliveries(t *testing.T) {
+	o := newOutage(t)
+	ctx := context.Background()
+	o.runUntil(o.now.Add(time.Minute))
+	o.wantEachOnce()
+	waiting := seedTestOrg(t, o.logger.DB)
+	if err := o.logger.Record(ctx, RequestMeta{}, Event{OrganisationID: waiting, Action: "still.waiting", TargetType: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	forget := func() int64 {
+		t.Helper()
+		n, err := o.logger.ForgetDeliveredSIEM(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	o.now = o.now.Add(29 * 24 * time.Hour)
+	if n := forget(); n != 0 {
+		t.Errorf("%d removed after 29 days", n)
+	}
+	o.now = o.now.Add(2 * 24 * time.Hour)
+	if n := forget(); n != 2 || o.count("delivered") != 1 {
+		t.Errorf("%d removed after 31 days, %d left; the latest one stays for the status", n, o.count("delivered"))
+	}
+	var audits, queued int
+	if err := o.logger.DB.Pool.QueryRow(ctx, `select (select count(*) from audit_events where organisation_id = $1), (select count(*) from siem_deliveries where organisation_id = $2 and status = 'queued')`, o.org, waiting).Scan(&audits, &queued); err != nil || audits != 3 || queued != 1 {
+		t.Errorf("%d audit entries and %d waiting events left, %v", audits, queued, err)
 	}
 }

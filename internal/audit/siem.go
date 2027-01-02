@@ -130,7 +130,16 @@ func (l *Logger) StartSIEMWorker(ctx context.Context) *SIEMWorker {
 		defer close(done)
 		ticker := time.NewTicker(siemDefaultPollInterval)
 		defer ticker.Stop()
+		var tidied time.Time
 		for {
+			if time.Since(tidied) >= time.Hour {
+				tidied = time.Now()
+				if n, err := l.ForgetDeliveredSIEM(runCtx); err != nil && runCtx.Err() == nil {
+					logx.Warn("audit.siem.cleanup_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
+				} else if n > 0 {
+					logx.Info("audit.siem.cleaned_up", map[string]any{"deliveries": n})
+				}
+			}
 			for {
 				if runCtx.Err() != nil {
 					return
@@ -157,6 +166,75 @@ func (l *Logger) StartSIEMWorker(ctx context.Context) *SIEMWorker {
 	return &SIEMWorker{cancel: cancel, done: done}
 }
 
+// siemClaimQuery claims due deliveries from every waiting organisation in
+// turn, each one's oldest first, so that the backlog of one organisation does
+// not hold up the others. "waiting" steps through the organisations along the
+// index instead of reading the whole backlog. More candidates than needed are
+// picked, because another server may hold some of them.
+const siemClaimQuery = `with recursive clock as (
+  select coalesce($1::timestamptz, now()) as at
+), waiting as (
+  (select organisation_id from siem_deliveries
+   where status in ('queued', 'retrying') and organisation_id is not null order by organisation_id limit 1)
+  union all
+  select (select d.organisation_id from siem_deliveries d
+    where d.status in ('queued', 'retrying') and d.organisation_id > w.organisation_id order by d.organisation_id limit 1)
+  from waiting w where w.organisation_id is not null
+), candidates as (
+  select d.id, d.turn, d.available_at from waiting w cross join lateral (
+    select id, available_at, row_number() over (order by available_at, created_at) as turn from siem_deliveries
+    where organisation_id = w.organisation_id and status in ('queued', 'retrying') and available_at <= (select at from clock)
+    order by available_at, created_at limit $2) d
+  union all
+  (select id, row_number() over (order by available_at, created_at), available_at from siem_deliveries
+   where organisation_id is null and status in ('queued', 'retrying') and available_at <= (select at from clock)
+   order by available_at, created_at limit $2)
+  union all
+  (select id, 0, available_at from siem_deliveries
+   where status = 'running' and locked_at <= (select at from clock) - $3 * interval '1 second' limit $2)
+), picked as (
+  select id, turn, available_at from candidates order by turn, available_at limit 4 * $2
+), due as (
+  select s.id from siem_deliveries s join picked p on p.id = s.id
+  where s.status in ('queued', 'retrying') or s.locked_at <= (select at from clock) - $3 * interval '1 second'
+  order by p.turn, p.available_at
+  limit $2
+  for update of s skip locked
+)
+update siem_deliveries s
+set status = 'running', attempts = s.attempts + 1, locked_at = (select at from clock)
+from due
+where s.id = due.id
+returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at, s.content_refusals`
+
+// siemKeepDelivered is how long a confirmed delivery stays in the queue table.
+// The audit entry itself stays in audit_events.
+const siemKeepDelivered = 30 * 24 * time.Hour
+
+// ForgetDeliveredSIEM removes old confirmed deliveries in small steps and
+// returns how many. The latest one of every organisation stays, because the
+// status shows when it was.
+func (l *Logger) ForgetDeliveredSIEM(ctx context.Context) (int64, error) {
+	var total int64
+	before := l.now().UTC().Add(-siemKeepDelivered)
+	for {
+		tag, err := l.DB.System().Exec(ctx, `delete from siem_deliveries where id in (
+  select d.id from siem_deliveries d
+  where d.status = 'delivered' and d.delivered_at < $1
+    and exists (select 1 from siem_deliveries later where later.status = 'delivered'
+      and later.organisation_id is not distinct from d.organisation_id
+      and (later.delivered_at, later.id) > (d.delivered_at, d.id))
+  limit 1000)`, before)
+		if err != nil {
+			return total, err
+		}
+		total += tag.RowsAffected()
+		if tag.RowsAffected() < 1000 {
+			return total, nil
+		}
+	}
+}
+
 // ProcessSIEMOnce claims up to limit (capped at siemMaxBatchSize = 10) due or
 // lease-expired SIEM deliveries using FOR UPDATE SKIP LOCKED, attempts delivery
 // to SIEMWebhookURL, and updates each row to delivered, retrying (with
@@ -176,47 +254,11 @@ func (l *Logger) ProcessSIEMOnce(ctx context.Context, limit int) (int, error) {
 
 	var claimed []siemDeliveryRow
 	err := l.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-		var (
-			query string
-			args  []any
-		)
+		var now any // nil: the database's clock
 		if useTestClock {
-			now := l.Now().UTC()
-			staleBefore := now.Add(-siemLeaseTimeout)
-			query = `with due as (
-  select id from siem_deliveries
-  where (status in ('queued', 'retrying') and available_at <= $1)
-     or (status = 'running' and locked_at <= $2)
-  order by available_at asc, created_at asc
-  limit $3
-  for update skip locked
-)
-update siem_deliveries s
-set status = 'running',
-    attempts = s.attempts + 1,
-    locked_at = $1
-from due
-where s.id = due.id
-returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at, s.content_refusals`
-			args = []any{now, staleBefore, limit}
-		} else {
-			query = `with due as (
-  select id from siem_deliveries
-  where (status in ('queued', 'retrying') and available_at <= now())
-     or (status = 'running' and locked_at <= now() - interval '2 minutes')
-  order by available_at asc, created_at asc
-  limit $1
-  for update skip locked
-)
-update siem_deliveries s
-set status = 'running',
-    attempts = s.attempts + 1,
-    locked_at = now()
-from due
-where s.id = due.id
-returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at, s.content_refusals`
-			args = []any{limit}
+			now = l.Now().UTC()
 		}
+		query, args := siemClaimQuery, []any{now, limit, int(siemLeaseTimeout / time.Second)}
 		rows, err := l.DB.Q(ctx).Query(ctx, query, args...)
 		if err != nil {
 			return err

@@ -420,6 +420,7 @@ Verified with Go integration tests against PostgreSQL 16 (with tenant RLS active
 Checked with Go tests against PostgreSQL 16 and with web tests. The SIEM was a stand-in on the same computer.
 
 - **Outages:** with a test clock, the SIEM was away for 24 hours and for 7 days: not reachable, answering 503, 429, 401 or 404. Nothing was given up, and every event arrived once within an hour of its return. An event that the SIEM refuses for its content is set aside after ten attempts. `dingodocs siem-resend` queued such events again, left an audit entry and sent nothing twice.
+- **Large backlog:** with 200,000 waiting events of one organisation, the next round was chosen in under a millisecond and included the other organisations.
 - **Queue:** an event is stored together with the change it describes, and neither exists without the other. Two workers, an expired claim and a stop in the middle of a delivery caused no loss. One organisation sees only its own delivery status.
 - **Entries:** headers and texts that the database can't store are cleaned, so the entry is written and the request goes through. Refused requests, exports and work done with service keys were recorded for the right person, key and organisation, also while impersonating. Passwords, keys and tokens were left out.
 - **Protection:** the tenant role and an account that doesn't own the table could add audit entries, but not change, delete or empty them.

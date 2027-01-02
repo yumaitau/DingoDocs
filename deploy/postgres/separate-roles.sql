@@ -156,7 +156,7 @@ BEGIN
   END IF;
   IF to_regclass('public.siem_deliveries') IS NOT NULL THEN
     EXECUTE format('REVOKE ALL ON TABLE public.siem_deliveries FROM PUBLIC, %I, %I', app_role, tenant_role);
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.siem_deliveries TO %I', app_role);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.siem_deliveries TO %I', app_role);
     EXECUTE format('GRANT INSERT ON TABLE public.siem_deliveries TO %I', tenant_role);
   END IF;
   IF to_regclass('public.installation_settings') IS NOT NULL THEN

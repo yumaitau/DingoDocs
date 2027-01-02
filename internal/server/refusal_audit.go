@@ -60,6 +60,29 @@ func peerAddrKey(remoteAddr string) string {
 	return trimmed
 }
 
+// refusalKey is the address whose refused requests are counted together. Behind
+// a reverse proxy everybody shares its address, so there the last entry of
+// X-Forwarded-For counts: the nearest proxy wrote it, and unlike the entries
+// before it a client can't make it up. From a public address the header is
+// ignored, because no proxy of the installation has written it.
+func refusalKey(r *http.Request) string {
+	peer := peerAddrKey(r.RemoteAddr)
+	ip := net.ParseIP(peer)
+	if ip == nil || !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+		return peer
+	}
+	entries := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	client := net.ParseIP(strings.TrimSpace(entries[len(entries)-1]))
+	switch {
+	case client == nil:
+		return peer
+	case client.To4() == nil:
+		// One connection usually has a whole /64.
+		return client.Mask(net.CIDRMask(64, 128)).String()
+	}
+	return client.String()
+}
+
 func (l *ipRefusalLimiter) allow(peer string) bool {
 	if peer == "" {
 		peer = "unknown"
@@ -142,7 +165,7 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // duplicating auth/SAML/SCIM/in-band refusals marked via
 // audit.MarkRefusalAudited, omits DB inserts for unauthenticated unknown-route
 // 404s, scrubs token-bearing paths before logging or storing, and rate-limits
-// all unauthenticated 401/403 DB writes by peer address plus a global cap.
+// all unauthenticated 401/403 DB writes by client address plus a global cap.
 func auditRefusedMiddleware(d *app.Deps) func(http.Handler) http.Handler {
 	limiter := newIPRefusalLimiter(unauth401AuditLimit, unauthRefusalGlobalLimit, unauth401AuditWindow)
 	return func(next http.Handler) http.Handler {
@@ -194,7 +217,7 @@ func auditRefusedMiddleware(d *app.Deps) func(http.Handler) http.Handler {
 				shouldWriteDB = false
 			}
 			if shouldWriteDB && !authenticated {
-				if !limiter.allow(peerAddrKey(r.RemoteAddr)) {
+				if !limiter.allow(refusalKey(r)) {
 					shouldWriteDB = false
 					logFields["auditRateLimited"] = true
 				}
