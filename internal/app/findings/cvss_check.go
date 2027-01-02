@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"dingodocs/internal/db"
@@ -103,6 +104,7 @@ type CheckCvssOptions struct {
 
 // ParseCheckCvssArgs parses CLI flags for check-cvss-scores.
 func ParseCheckCvssArgs(args []string) (opts CheckCvssOptions, help bool, err error) {
+	limited := false
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; {
 		case arg == "-h" || arg == "--help":
@@ -111,13 +113,14 @@ func ParseCheckCvssArgs(args []string) (opts CheckCvssOptions, help bool, err er
 			opts.JSON = true
 		case arg == "--org" && i+1 < len(args):
 			i++
-			opts.OrganisationID = args[i]
+			opts.OrganisationID, limited = args[i], true
 		case strings.HasPrefix(arg, "--org="):
-			opts.OrganisationID = strings.TrimPrefix(arg, "--org=")
+			opts.OrganisationID, limited = strings.TrimPrefix(arg, "--org="), true
 		default:
 			return opts, false, fmt.Errorf("unknown or incomplete argument %q\n\n%s", arg, checkCvssUsage)
 		}
-		if opts.OrganisationID != "" && !db.IsUUID(opts.OrganisationID) {
+		// An empty value must not turn into every organisation.
+		if limited && !db.IsUUID(opts.OrganisationID) {
 			return opts, false, errors.New("--org must be an organisation UUID")
 		}
 	}
@@ -172,9 +175,10 @@ order by o.name, e.reference, f.identifier`, strings.ToLower(opts.OrganisationID
 			stored = *d.StoredScore
 		}
 		if d.Problem != "" {
-			now = "vector not valid: " + d.Problem
+			now = "vector not valid: " + strconv.Quote(d.Problem)
 		}
-		// %q keeps line breaks and control characters in names out of the terminal.
+		// Quoting keeps line breaks and control characters in names and vectors
+		// out of the terminal.
 		if _, err := fmt.Fprintf(out, "%q %q %q (%s): stored %s, calculated %s\n", d.OrganisationName, d.EngagementReference, d.Identifier, d.Status, stored, now); err != nil {
 			return nil, err
 		}

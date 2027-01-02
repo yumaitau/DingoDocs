@@ -213,6 +213,12 @@ from audit_events a join findings f on f.id::text = a.target_id where a.action =
 		if score, _ := row(third.ID); score != "8.5" {
 			t.Errorf("the list changed a score to %s", score)
 		}
+		f.exec(`update findings set cvss_vector = $2 where id = $1`, third.ID, vector40+"/Z\x1b[2J:Y")
+		out.Reset()
+		if _, err := CheckCvssScores(context.Background(), f.deps.DB, CheckCvssOptions{OrganisationID: org}, &out); err != nil || strings.Contains(out.String(), "\x1b") || !strings.Contains(out.String(), `Z\x1b[2J is not part`) {
+			t.Errorf("control characters reach the terminal: %q, %v", out.String(), err)
+		}
+		f.exec(`update findings set cvss_vector = $2 where id = $1`, third.ID, vector40)
 		out.Reset()
 		if _, err := CheckCvssScores(context.Background(), f.deps.DB, CheckCvssOptions{OrganisationID: org, JSON: true}, &out); err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"calculatedScore": "9.3"`) {
 			t.Error(err, out.String())
@@ -227,7 +233,7 @@ func TestParseCheckCvssArgs(t *testing.T) {
 			t.Error(args, opts, help, err)
 		}
 	}
-	for _, args := range [][]string{{"--org"}, {"--org", "x"}, {"--fix"}} {
+	for _, args := range [][]string{{"--org"}, {"--org", "x"}, {"--org", ""}, {"--org="}, {"--fix"}} {
 		if _, _, err := ParseCheckCvssArgs(args); err == nil {
 			t.Errorf("%v was accepted", args)
 		}

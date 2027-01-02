@@ -49,7 +49,7 @@ Enter a CVSS 3.1 or 4.0 vector under **CVSS vector** and leave **CVSS score** em
 - You can enter another score by hand. The finding then shows **Check the CVSS score** with both numbers, so that a difference is not overlooked.
 - **Use 9.3**, or whatever the vector gives, takes over the calculated score as a new version of the finding. The button appears while the content can be edited.
 - The severity does not follow the score. Check whether it still fits.
-- A draft report takes over the new score with **Refresh findings**. Until then its page warns under **Findings in this report** that it would print the other one. Issued reports stay as they are: see [Correcting an issued assessment](#correcting-an-issued-assessment).
+- A draft report takes over the new score with **Refresh findings**. Always do that after changing a score. The report page warns under **Findings in this report** only when a score in the report does not match the vector beside it, not when both are from before your change. Issued reports stay as they are: see [Correcting an issued assessment](#correcting-an-issued-assessment).
 
 ### Continue another tester’s finding
 

@@ -522,6 +522,29 @@ describe("signing out", () => {
     expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in");
   });
 
+  it("leaves also when the answer is about a session before that one", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await typeNotes("Half a sentence");
+    let release!: () => void;
+    server.hold = new Promise((resolve) => (release = resolve));
+    await pass(3 * MINUTE + 5 * SECOND);
+    // Another tab signed in again, and out.
+    const key = "dingodocs.sessionKeepalive";
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        ...JSON.parse(window.localStorage.getItem(key)!),
+        session: new Date(Date.now()).toISOString(),
+      }),
+    );
+    announceSignOut();
+    await act(async () => release());
+    await pass(0);
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in");
+  });
+
   it("does not open a page again that closed while offline", async () => {
     const server = fakeServer({ idle: IDLE });
     await renderGuarded(<Notes />);

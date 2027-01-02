@@ -395,10 +395,13 @@ export function useIdleLock(
           followRecord();
           return;
         }
-        // Another tab signed out while this request was on its way. The answer
-        // is older than that and must not hide it.
+        // Another tab signed out while this request was on its way. Only the
+        // answer for a later sign-in may replace that notice.
         const known = readRecord();
-        if (known.state === "signed-out" && known.session === newSession) {
+        if (
+          known.state === "signed-out" &&
+          !(Date.parse(newSession) > Date.parse(known.session))
+        ) {
           followRecord();
           return;
         }
