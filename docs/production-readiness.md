@@ -376,7 +376,7 @@ One continuous story on `72cd4e1` with invented data: a firm of three and two cl
 - **Fixed with tests:** an updated report did not say that a finding was fixed. Clients were not told about a report published before it was shared. A failed invitation email gave no reason. Clients who had to set up MFA saw the staff menu and lost their recovery codes. Sign-in did not mention the new verification link. Two rules of engagement fields were saved but not shown. The severity table in stored reports was out of order. The date of issue was the UTC day. QA lint now lists findings with picture links, which reports print as text.
 - **Review:** an independent review found no access to another client's data and no lost data. It found that a retest nobody could carry out would have printed as not resolved. Reports now name the outcome. Hiding and sharing a report again no longer repeats the notice, and four guide passages that led to a dead end are corrected.
 - **Guides corrected:** first owner, database creation, roles for a firm of three, retest reports, and keeping both server secrets with a backup plan. Without the original secrets, nobody with an authenticator app could sign in to the restored server.
-- **Open:** a removed member can create a separate organisation on an invite-only server. New reports use US Letter unless A4 is chosen for the client. The contacts table in reports has no email or phone.
+- **Open:** the contacts table in reports has no email or phone. Who may create an organisation on an invite-only server, and the page size of new reports, were open then and have been settled since.
 - **Not covered:** Microsoft Word, a real mail relay, TLS termination, containers and cloud storage. Word files were read in LibreOffice.
 
 ## Lists, checks and settings that kept quiet (1 January 2027)
@@ -443,7 +443,7 @@ Checked with Go tests against PostgreSQL 16 and with web tests, using invented a
 
 Checked with Go tests against PostgreSQL 16 and with web tests.
 
-- **Page size:** new reports from all four built-in starters were A4 in PDF, Word and the print style of HTML. Templates, clients and stored reports with Letter stayed Letter, also through a refresh, an edit and a new revision, and so did older reports that name no size.
+- **Page size:** new reports from all four built-in starters were A4 in PDF, Word and the print style of HTML. Templates, clients and stored reports with Letter stayed Letter, also through a refresh, an edit, a new revision and a change of template, and so did older reports that name no size.
 - **Runbooks:** both were added once, also when the seed ran again or an earlier template had been archived. They were attached to engagements of their kind, a step was completed, and they survived an organisation export and import with all goals and expected evidence.
 - **Not checked:** printing on paper, and a real exercise with these runbooks.
 

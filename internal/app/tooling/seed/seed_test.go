@@ -67,8 +67,25 @@ func TestLibrariesMatchTypeScriptCounts(t *testing.T) {
 			t.Fatalf("%s timestamp guidance inaccurate: %q", label, step.Procedure)
 		}
 	}
-	if !strings.Contains(rt.Steps[3].Procedure, "top-level ATT&CK IDs") {
-		t.Fatalf("red-team step 4 should reference top-level ATT&CK IDs: %q", rt.Steps[3].Procedure)
+	for label, step := range map[string]RunbookStep{"red-team step 4": rt.Steps[3], "purple-team step 4": pt.Steps[3]} {
+		for _, want := range []string{"most specific ATT&CK technique or sub-technique ID", "Stop testing at once when", "outside the approved Scope or permitted times", "unexpected impact", "the client asks"} {
+			if !strings.Contains(step.Procedure, want) {
+				t.Errorf("%s should say %q: %q", label, want, step.Procedure)
+			}
+		}
+	}
+	// The runbooks name the fields as the Rules of Engagement form labels them.
+	for label, step := range map[string]RunbookStep{"red-team step 2": rt.Steps[1], "purple-team step 2": pt.Steps[1]} {
+		for _, want := range []string{"Prohibited techniques", "Stop-testing procedure", "Escalation procedure", "Evidence handling", "Data destruction", "Acknowledge rules"} {
+			if !strings.Contains(step.Procedure, want) {
+				t.Errorf("%s should name %q: %q", label, want, step.Procedure)
+			}
+		}
+	}
+	for label, step := range map[string]RunbookStep{"red-team step 8": rt.Steps[7], "purple-team step 6": pt.Steps[5]} {
+		if !strings.Contains(step.Procedure, "Correct an entry only when it was recorded wrongly") || !strings.Contains(step.Procedure, "Leave a real deviation in the log as it happened") {
+			t.Errorf("%s should keep real deviations in the log: %q", label, step.Procedure)
+		}
 	}
 	if strings.Contains(pt.Steps[1].Procedure, "complete two-person approval for both") || !strings.Contains(pt.Steps[1].Procedure, "second authorised reviewer") {
 		t.Fatalf("purple-team step 2 should not claim enforced two-person RoE approval: %q", pt.Steps[1].Procedure)
@@ -88,6 +105,20 @@ func TestLibrariesMatchTypeScriptCounts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(runbooks, engLib) {
 		t.Fatalf("tooling/seed/data/runbook-library.json and engagements/runbook_library.json diverged")
+	}
+}
+
+func TestDemoReportIsA4(t *testing.T) {
+	var content struct {
+		Theme struct {
+			PageSize string `json:"pageSize"`
+		} `json:"theme"`
+	}
+	if err := json.Unmarshal([]byte(reportVersionContent), &content); err != nil {
+		t.Fatal(err)
+	}
+	if content.Theme.PageSize != "A4" {
+		t.Fatalf("the demo report names page size %q, want A4", content.Theme.PageSize)
 	}
 }
 

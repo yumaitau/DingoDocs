@@ -1136,7 +1136,12 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		contacts = append(contacts, ContactRow{Role: "Prepared by", Name: *branding.PreparedBy, Email: branding.ContactEmail})
 	}
 	pageSize := "A4"
-	if deref(def.Typography.PageSize) == "LETTER" {
+	switch {
+	case deref(def.Typography.PageSize) == "LETTER":
+		pageSize = "LETTER"
+	case deref(def.Typography.PageSize) == "" && in.RetainedSnapshot != nil && deref(in.RetainedSnapshot.Theme.PageSize) != "A4":
+		// Nobody chose a size, so a draft that changes template keeps its own.
+		// Older drafts that name none are US Letter.
 		pageSize = "LETTER"
 	}
 	showPages := true

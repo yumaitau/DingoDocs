@@ -618,7 +618,7 @@
       {
         "title": "Rules of Engagement verification and testing windows",
         "objective": "Ensure approved source addresses and testing windows are recorded in a form DingoDocs can compare.",
-        "procedure": "Enter authorised source addresses (single IPs, CIDRs, or ranges), permitted testing windows with explicit days, 24-hour times, and time zones, emergency stop contacts, and escalation steps under Rules of Engagement, then obtain independent approval.",
+        "procedure": "Enter authorised source addresses (single IPs, CIDRs, or ranges), permitted testing windows with explicit days, 24-hour times, and time zones, and Prohibited techniques under Rules of Engagement. Fill in Stop-testing procedure and Escalation procedure with the people to call, and Evidence handling and Data destruction. Obtain independent approval, then have every operator choose Acknowledge rules before testing starts.",
         "expectedEvidence": "Approved Rules of Engagement version with structured source addresses and permitted times."
       },
       {
@@ -630,7 +630,7 @@
       {
         "title": "Initial Access and Execution logging (ATT&CK: Initial Access / Execution)",
         "objective": "Maintain an accurate, auditable record of authorised operational activity as it happens.",
-        "procedure": "After each authorised action, add a Timeline entry under Log entering the start time (and End time under Red-team oplog and detection details) in your DingoDocs profile time zone (or UTC ISO-8601 when logging via API, MCP, or CSV; DingoDocs stores and exports timestamps in UTC), along with a concise activity summary, top-level ATT&CK IDs, and the responsible operator, source and destination hosts, and tool name under Red-team oplog and detection details. Keep credentials and secrets out of log fields and link supporting files from Evidence.",
+        "procedure": "After each authorised action, add a Timeline entry under Log entering the start time (and End time under Red-team oplog and detection details) in your DingoDocs profile time zone (or UTC ISO-8601 when logging via API, MCP, or CSV; DingoDocs stores and exports timestamps in UTC), along with a concise activity summary, the most specific ATT&CK technique or sub-technique ID, and the responsible operator, source and destination hosts, and tool name under Red-team oplog and detection details. Keep credentials and secrets out of log fields and link supporting files from Evidence. Stop testing at once when an action falls outside the approved Scope or permitted times, has an unexpected impact, or the client asks for it, then follow the Stop-testing procedure and the Escalation procedure.",
         "expectedEvidence": "Timeline entries with operator, hosts, timestamps stored in UTC, ATT&CK IDs, and linked Evidence."
       },
       {
@@ -654,7 +654,7 @@
       {
         "title": "Live deconfliction and rules verification",
         "objective": "Confirm operations stay within approved boundaries and support defender deconfliction.",
-        "procedure": "Review Timeline -> Deconfliction regularly to confirm entries are within the approved Rules of Engagement, investigate and correct any entries marked Not checked or outside the rules (escalating true deviations per the Rules of Engagement), and export Download deconfliction CSV for authorised white-cell or defender review.",
+        "procedure": "Review Timeline -> Deconfliction regularly to confirm entries are within the approved Rules of Engagement, and investigate entries marked Not checked or outside the rules. Correct an entry only when it was recorded wrongly. Leave a real deviation in the log as it happened, stop, and escalate it under the Escalation procedure. Export Download deconfliction CSV for authorised white-cell or defender review.",
         "expectedEvidence": "Reviewed Deconfliction status with discrepancies resolved and deconfliction CSV export audited."
       },
       {
@@ -698,7 +698,7 @@
       {
         "title": "Scope and Rules of Engagement confirmation",
         "objective": "Approve in-scope systems, authorised sources, and testing windows before running scenarios.",
-        "procedure": "List in-scope hosts and monitored environments under Scope and complete two-person approval (enforced by DingoDocs). Document approved source addresses, structured testing windows with time zones, and stop contacts under Rules of Engagement, and have a second authorised reviewer review and approve the Rules of Engagement version before testing starts.",
+        "procedure": "List in-scope hosts and monitored environments under Scope and complete two-person approval (enforced by DingoDocs). Document approved source addresses, structured testing windows with time zones, Prohibited techniques, Evidence handling, and Data destruction under Rules of Engagement, with the people to call in Stop-testing procedure and Escalation procedure. Have a second authorised reviewer review and approve the Rules of Engagement version, and every tester choose Acknowledge rules, before testing starts.",
         "expectedEvidence": "Approved Scope and Rules of Engagement versions."
       },
       {
@@ -710,7 +710,7 @@
       {
         "title": "Agreed scenario execution and operation logging",
         "objective": "Record every agreed test scenario accurately with timestamps and MITRE ATT&CK technique IDs.",
-        "procedure": "As each agreed scenario runs, log an entry under Timeline (Log) entering start and end times in your DingoDocs profile time zone (or UTC ISO-8601 when logging via API, MCP, or CSV; DingoDocs stores and exports timestamps in UTC), with a concise summary, exact top-level ATT&CK IDs, and operator, source and destination hosts, and tool name under Red-team oplog and detection details, linking supporting screenshots or telemetry excerpts from Evidence.",
+        "procedure": "As each agreed scenario runs, log an entry under Timeline (Log) entering start and end times in your DingoDocs profile time zone (or UTC ISO-8601 when logging via API, MCP, or CSV; DingoDocs stores and exports timestamps in UTC), with a concise summary, the most specific ATT&CK technique or sub-technique ID, and operator, source and destination hosts, and tool name under Red-team oplog and detection details, linking supporting screenshots or telemetry excerpts from Evidence. Stop testing at once when an action falls outside the approved Scope or permitted times, has an unexpected impact, or the client asks for it, then follow the Stop-testing procedure and the Escalation procedure.",
         "expectedEvidence": "Timeline entries with timestamps stored in UTC, hosts, ATT&CK IDs, and linked Evidence."
       },
       {
@@ -722,7 +722,7 @@
       {
         "title": "Defender deconfliction and rules audit",
         "objective": "Verify exercise traffic against approved Rules of Engagement and supply a clean UTC reference for defenders.",
-        "procedure": "Inspect Timeline -> Deconfliction to verify entries match approved source addresses and permitted times, correct any recording mistakes, and use Download deconfliction CSV when defenders need a UTC deconfliction table without commands, output, or narrative notes.",
+        "procedure": "Inspect Timeline -> Deconfliction to verify entries match approved source addresses and permitted times. Correct an entry only when it was recorded wrongly. Leave a real deviation in the log as it happened and escalate it under the Escalation procedure. Use Download deconfliction CSV when defenders need a UTC deconfliction table without commands, output, or narrative notes.",
         "expectedEvidence": "Clean Deconfliction review and audited deconfliction CSV export when shared."
       },
       {

@@ -22,7 +22,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ### A4 reports, and runbooks for red and purple teams
 
-- **New reports use A4** when neither the template nor the client names a page size. Existing reports and their revisions, saved templates with **Letter** and clients with **Letter** stay as they are. The layout editor has a **Page size** choice under **Branding and page text**.
+- **New reports use A4** when neither the template nor the client names a page size. Existing reports and their revisions, also when a draft moves to another template, saved templates with **Letter** and clients with **Letter** stay as they are. The layout editor has a **Page size** choice under **Branding and page text**.
 - **Two new runbooks**, for red team and purple team exercises, in the library that comes with a demo installation. They lead through scope and rules, the operation log, deconfliction, detection, cleanup and the report. They describe how authorised work is agreed and recorded, and contain no attack instructions. Existing organisations are not changed. See the [upgrade notes](docs/upgrade.md#a4-reports-and-runbooks-for-red-and-purple-teams-no-migration).
 
 ### Platform administration, session revocation and sign-in lockout

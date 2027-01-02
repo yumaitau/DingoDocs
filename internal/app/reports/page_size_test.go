@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -417,6 +418,67 @@ values ($1, $2, $3, 'US Client Eng', 'ENG-US-01', 'Web Application Assessment', 
 					t.Fatal(err)
 				}
 				assertDOCXPageSize(t, docx, "12240", "15840")
+			})
+		}
+	})
+
+	t.Run("changing the template keeps the draft's page size unless the template names one", func(t *testing.T) {
+		withSize := func(size string) TemplateDefinition {
+			def := ProfessionalPentestTemplate()
+			if size != "" {
+				def.Typography.PageSize = ptr(size)
+			}
+			return def
+		}
+		for _, tc := range []struct{ name, stored, template, want string }{
+			{"Letter draft, no size in the template", "LETTER", "", "LETTER"},
+			{"older draft without a size", "", "", "LETTER"},
+			{"A4 draft, no size in the template", "A4", "", "A4"},
+			{"Letter draft, template names A4", "LETTER", "A4", "A4"},
+			{"A4 draft, template names Letter", "A4", "LETTER", "LETTER"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var created *Created
+				var revised *TemplateRow
+				if err := f.in(f.orgA, func(ctx context.Context) error {
+					tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Switch "+tc.name, "", mustJSON(withSize("")), nil)
+					if err != nil {
+						return err
+					}
+					if created, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Switch "+tc.name, ""); err != nil {
+						return err
+					}
+					revised, err = f.svc.ReviseTemplate(ctx, meta, author, tpl.ID, mustJSON(withSize(tc.template)), nil)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				stored := created.Model.clone()
+				stored.Theme.PageSize = nil
+				if tc.stored != "" {
+					stored.Theme.PageSize = ptr(tc.stored)
+				}
+				f.exec(`update report_versions set content = $1 where id = $2`, mustJSON(stored), created.Version.ID)
+
+				var preview *TemplateSwitchPreview
+				var switched *DocumentModel
+				if err := f.in(f.orgA, func(ctx context.Context) error {
+					var err error
+					if preview, err = f.svc.PreviewTemplateSwitch(ctx, author, created.Report.ID, revised.ID); err != nil {
+						return err
+					}
+					switched, err = f.svc.SwitchTemplate(ctx, meta, author, created.Report.ID, revised.ID, or(stored.EditRevision, "initial"))
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if got := deref(switched.Theme.PageSize); got != tc.want {
+					t.Errorf("page size after the switch = %q, want %q", got, tc.want)
+				}
+				announced := slices.ContainsFunc(preview.StyleChanges, func(change string) bool { return strings.HasPrefix(change, "Page size: ") })
+				if changes := orDefault(tc.stored, "LETTER") != tc.want; announced != changes {
+					t.Errorf("preview announces a page size change: %v, want %v (%v)", announced, changes, preview.StyleChanges)
+				}
 			})
 		}
 	})
