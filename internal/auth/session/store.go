@@ -160,11 +160,36 @@ func (s *Store) Get(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	if UserInactive(result.User, now) {
 		return nil, nil
 	}
+	isImpersonated := result.Session.ImpersonatedBy != nil && *result.Session.ImpersonatedBy != ""
+	if isImpersonated {
+		impID := *result.Session.ImpersonatedBy
+		if !db.IsUUID(impID) {
+			if w != nil {
+				s.DeleteCookies(w)
+			}
+			_ = s.Delete(ctx, result.Session.Token)
+			return nil, nil
+		}
+		var imp User
+		err := s.DB.System().QueryRow(ctx, `select disabled_at, banned, ban_expires from users where id = $1 limit 1`, impID).Scan(&imp.DisabledAt, &imp.Banned, &imp.BanExpires)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && UserInactive(imp, now)) {
+			if w != nil {
+				s.DeleteCookies(w)
+			}
+			_ = s.Delete(ctx, result.Session.Token)
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	dontRemember := false
 	if raw := cookies[s.Names.DontRemember]; raw != "" {
 		_, dontRemember = VerifySignedValue(raw, s.Secret)
 	}
-	if !dontRemember && !opts.DisableRefresh &&
+	// Never extend impersonation sessions on sliding refresh even when the
+	// dont_remember cookie is omitted.
+	if !dontRemember && !isImpersonated && !opts.DisableRefresh &&
 		!result.Session.ExpiresAt.Add(-ExpiresIn).Add(UpdateAge).After(now) {
 		newExpiry := now.Add(ExpiresIn)
 		if result.Session.AbsoluteExpiresAt.Before(newExpiry) {

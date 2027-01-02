@@ -64,6 +64,9 @@ func newWebhookSecret() string { return "whsec_" + randomToken(32) }
 // CreateWebhook mirrors createWebhook: DNS validation first, then its own
 // tenant transaction.
 func (s *Service) CreateWebhook(ctx context.Context, a authz.Actor, in WebhookInput) (CreatedWebhook, error) {
+	if err := authz.RefuseImpersonation(ctx, a, "webhook:manage", "create webhooks or rotate webhook secrets"); err != nil {
+		return CreatedWebhook{}, err
+	}
 	name := trimSpace(in.Name)
 	if name == "" {
 		return CreatedWebhook{}, apperr.Domain("Webhook name is required")
@@ -115,6 +118,9 @@ values ($1, $2, $3, $4, $5, $6) returning id::text`,
 // RotateWebhookSecret mirrors rotateWebhookSecret (caller provides the
 // tenant scope, as the TS route/action did via runInOrganisation or plain db).
 func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhookID string) (CreatedWebhook, error) {
+	if err := authz.RefuseImpersonation(ctx, a, "webhook:manage", "create webhooks or rotate webhook secrets"); err != nil {
+		return CreatedWebhook{}, err
+	}
 	if !db.IsUUID(webhookID) || !db.IsUUID(a.OrganisationID) {
 		return CreatedWebhook{}, apperr.NotFound("Webhook was not found")
 	}

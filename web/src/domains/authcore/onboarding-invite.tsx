@@ -29,13 +29,34 @@ export function OnboardingPage() {
   const state = useQuery({
     queryKey: ["authcore", "onboarding"],
     queryFn: () =>
-      api<{ redirect: string | null }>("/api/app/authcore/onboarding"),
+      api<{ redirect: string | null; canCreateOrganisation?: boolean }>(
+        "/api/app/authcore/onboarding",
+      ),
     retry: false,
   });
   if (state.error instanceof ApiError && state.error.status === 401)
     return <Navigate to="/sign-in?next=%2Fonboarding" replace />;
   if (state.data?.redirect && isSafeInternalPath(state.data.redirect))
     return <Navigate to={state.data.redirect} replace />;
+
+  const canCreateOrganisation = state.data?.canCreateOrganisation ?? true;
+
+  async function leaveAccount() {
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
+    setPending(true);
+    setError("");
+    const result = await signOut();
+    if (result.error) {
+      setError("Could not sign you out. Try again.");
+      inFlight.current = false;
+      setPending(false);
+      return;
+    }
+    await navigate("/sign-in");
+    queryClient.setQueryData(sessionQueryKey, null);
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,48 +89,84 @@ export function OnboardingPage() {
           height={40}
           className="size-10 object-contain"
         />
-        <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
-          Set up your workspace
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em]">
-          Create an organisation
-        </h1>
-        <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
-          Joining a team that already uses DingoDocs? Don&apos;t create one
-          here. Open the link in your invitation email, or ask them to send a
-          new one.
-        </p>
-        <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
-          Organisation boundaries isolate clients, engagements, evidence,
-          reports, and team access.
-        </p>
-        <form onSubmit={submit} className="mt-7">
-          <label>
-            <span className="mb-1.5 block text-sm font-medium">
-              Organisation name
-            </span>
-            <input
-              name="name"
-              required
-              minLength={2}
-              maxLength={100}
-              autoFocus
-              className="h-11 w-full rounded-md border bg-paper px-3 text-sm shadow-sm outline-none focus:border-[var(--harbour-500)]"
-              placeholder="Example Security Consulting"
-            />
-          </label>
-          {error ? (
-            <p
-              role="alert"
-              className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
-            >
-              {error}
+        {canCreateOrganisation ? (
+          <>
+            <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
+              Set up your workspace
             </p>
-          ) : null}
-          <Button size="lg" className="mt-5 w-full" disabled={pending}>
-            Create organisation
-          </Button>
-        </form>
+            <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em]">
+              Create an organisation
+            </h1>
+            <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
+              Joining a team that already uses DingoDocs? Don&apos;t create one
+              here. Open the link in your invitation email, or ask them to send
+              a new one.
+            </p>
+            <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
+              Organisation boundaries isolate clients, engagements, evidence,
+              reports, and team access.
+            </p>
+            <form onSubmit={submit} className="mt-7">
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">
+                  Organisation name
+                </span>
+                <input
+                  name="name"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  autoFocus
+                  className="h-11 w-full rounded-md border bg-paper px-3 text-sm shadow-sm outline-none focus:border-[var(--harbour-500)]"
+                  placeholder="Example Security Consulting"
+                />
+              </label>
+              {error ? (
+                <p
+                  role="alert"
+                  className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+                >
+                  {error}
+                </p>
+              ) : null}
+              <Button size="lg" className="mt-5 w-full" disabled={pending}>
+                Create organisation
+              </Button>
+            </form>
+          </>
+        ) : (
+          <>
+            <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
+              Organisation access required
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em]">
+              No active organisation membership
+            </h1>
+            <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
+              Only a platform administrator can create a new organisation on
+              this server. Open the link in your invitation email, or ask an
+              administrator to add you.
+            </p>
+            {error ? (
+              <p
+                role="alert"
+                className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+              >
+                {error}
+              </p>
+            ) : null}
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              className="mt-6 w-full"
+              disabled={pending}
+              onClick={() => void leaveAccount()}
+            >
+              Sign out
+            </Button>
+          </>
+        )}
       </div>
     </main>
   );

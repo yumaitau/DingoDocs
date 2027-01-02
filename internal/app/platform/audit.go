@@ -59,21 +59,24 @@ func AuditCSVHref(f AuditListFilters) string {
 }
 
 type auditRow struct {
-	ID             string     `json:"id"`
-	OrganisationID *string    `json:"organisationId"`
-	ActorID        *string    `json:"actorId"`
-	ActorName      *string    `json:"actorName,omitempty"`
-	ActorEmail     *string    `json:"actorEmail,omitempty"`
-	Action         string     `json:"action"`
-	TargetType     string     `json:"targetType"`
-	TargetID       *string    `json:"targetId"`
-	IPAddress      *string    `json:"ipAddress"`
-	UserAgent      *string    `json:"userAgent"`
-	RequestID      *string    `json:"requestId"`
-	Metadata       rawOrEmpty `json:"metadata"`
-	PreviousValues rawOrNull  `json:"previousValues"`
-	NewValues      rawOrNull  `json:"newValues"`
-	CreatedAt      db.Time    `json:"createdAt"`
+	ID                    string     `json:"id"`
+	OrganisationID        *string    `json:"organisationId"`
+	ActorID               *string    `json:"actorId"`
+	ActorName             *string    `json:"actorName,omitempty"`
+	ActorEmail            *string    `json:"actorEmail,omitempty"`
+	ImpersonatedUserID    *string    `json:"impersonatedUserId,omitempty"`
+	ImpersonatedUserName  *string    `json:"impersonatedUserName,omitempty"`
+	ImpersonatedUserEmail *string    `json:"impersonatedUserEmail,omitempty"`
+	Action                string     `json:"action"`
+	TargetType            string     `json:"targetType"`
+	TargetID              *string    `json:"targetId"`
+	IPAddress             *string    `json:"ipAddress"`
+	UserAgent             *string    `json:"userAgent"`
+	RequestID             *string    `json:"requestId"`
+	Metadata              rawOrEmpty `json:"metadata"`
+	PreviousValues        rawOrNull  `json:"previousValues"`
+	NewValues             rawOrNull  `json:"newValues"`
+	CreatedAt             db.Time    `json:"createdAt"`
 	// CreatedAtLabel is formatDateTime(createdAt, context.timeZone).
 	CreatedAtLabel string `json:"createdAtLabel"`
 }
@@ -133,15 +136,15 @@ func buildAuditQuery(organisationID string, f AuditListFilters, a *db.Args) stri
 	}
 	if f.Q != "" {
 		p := a.Add("%" + f.Q + "%")
-		conditions = append(conditions, "(ae.action ilike "+p+" or ae.target_type ilike "+p+" or ae.target_id ilike "+p+" or coalesce(u.name, '') ilike "+p+" or coalesce(u.email, '') ilike "+p+")")
+		conditions = append(conditions, "(ae.action ilike "+p+" or ae.target_type ilike "+p+" or ae.target_id ilike "+p+" or coalesce(u.name, '') ilike "+p+" or coalesce(u.email, '') ilike "+p+" or coalesce(imp_u.name, '') ilike "+p+" or coalesce(imp_u.email, '') ilike "+p+")")
 	}
-	return ` from audit_events ae left join users u on u.id = ae.actor_id where ` + db.And(conditions...)
+	return ` from audit_events ae left join users u on u.id = ae.actor_id left join users imp_u on imp_u.id::text = ae.metadata->>'impersonatedUserId' where ` + db.And(conditions...)
 }
 
 func queryAuditRows(ctx context.Context, q db.Querier, from string, a *db.Args, limit, offset int, timeZone string) ([]auditRow, error) {
 	limitArg := a.Add(limit)
 	offsetArg := a.Add(offset)
-	rows, err := q.Query(ctx, `select ae.id, ae.organisation_id, ae.actor_id, u.name, u.email, ae.action, ae.target_type, ae.target_id, ae.ip_address,
+	rows, err := q.Query(ctx, `select ae.id, ae.organisation_id, ae.actor_id, u.name, u.email, nullif(ae.metadata->>'impersonatedUserId', ''), imp_u.name, imp_u.email, ae.action, ae.target_type, ae.target_id, ae.ip_address,
   ae.user_agent, ae.request_id, ae.metadata, ae.previous_values, ae.new_values, ae.created_at`+from+
 		` order by ae.created_at desc, ae.id desc limit `+limitArg+` offset `+offsetArg, a.Values()...)
 	if err != nil {
@@ -152,7 +155,7 @@ func queryAuditRows(ctx context.Context, q db.Querier, from string, a *db.Args, 
 	for rows.Next() {
 		var r auditRow
 		var meta, prev, next []byte
-		if err := rows.Scan(&r.ID, &r.OrganisationID, &r.ActorID, &r.ActorName, &r.ActorEmail, &r.Action, &r.TargetType, &r.TargetID,
+		if err := rows.Scan(&r.ID, &r.OrganisationID, &r.ActorID, &r.ActorName, &r.ActorEmail, &r.ImpersonatedUserID, &r.ImpersonatedUserName, &r.ImpersonatedUserEmail, &r.Action, &r.TargetType, &r.TargetID,
 			&r.IPAddress, &r.UserAgent, &r.RequestID, &meta, &prev, &next, &r.CreatedAt.Time); err != nil {
 			return nil, err
 		}

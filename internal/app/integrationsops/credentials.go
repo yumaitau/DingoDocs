@@ -148,6 +148,9 @@ func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in Cre
 	if err := AssertAPIKeyExpiry(in.ExpiresAt, s.now()); err != nil {
 		return Credential{}, err
 	}
+	if err := authz.RefuseImpersonation(ctx, a, "api_key:create", "create API keys"); err != nil {
+		return Credential{}, err
+	}
 	if !db.IsUUID(a.OrganisationID) {
 		return Credential{}, apperr.Domain("Organisation was not found")
 	}

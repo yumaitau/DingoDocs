@@ -42,7 +42,7 @@ var roleNames = func() []string {
 }()
 
 func secActor(a authz.Actor) SecurityActor {
-	return SecurityActor{OrganisationID: a.OrganisationID, UserID: a.UserID}
+	return SecurityActor{OrganisationID: a.OrganisationID, UserID: a.UserID, ImpersonatedBy: a.ImpersonatedBy}
 }
 
 // requireUserManage mirrors requirePermission("user:manage").
@@ -428,6 +428,10 @@ func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, stateResult{Error: userFacing(err, "Could not save MFA requirement")})
 		return
 	}
+	if err := authz.RefuseImpersonation(r.Context(), actor, "mfa_policy:manage", "change organisation MFA policy"); err != nil {
+		writeOK(w, stateResult{Error: userFacing(err, "Could not save MFA requirement")})
+		return
+	}
 	state := func() stateResult {
 		f, err := readForm(r)
 		if err != nil {
@@ -741,6 +745,10 @@ func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, stateResult{Error: userFacing(err, fallback)})
 		return
 	}
+	if err := authz.RefuseImpersonation(r.Context(), actor, "scim_token:create", "create SCIM tokens"); err != nil {
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
 	state := func() stateResult {
 		p, err := h.scimAdmin()
 		if err != nil {
@@ -796,6 +804,10 @@ func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallb
 			httpx.WriteError(w, r, err)
 			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	if err := authz.RefuseImpersonation(r.Context(), actor, "scim_domain:manage", "change verified SCIM domains"); err != nil {
 		writeOK(w, stateResult{Error: userFacing(err, fallback)})
 		return
 	}
@@ -980,6 +992,10 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	if err := authz.RefuseImpersonation(r.Context(), actor, "sso:configure", "change SSO settings"); err != nil {
 		writeOK(w, stateResult{Error: userFacing(err, fallback)})
 		return
 	}

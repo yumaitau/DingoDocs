@@ -2,14 +2,22 @@ package authcore
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
+	"dingodocs/internal/email"
+	"dingodocs/internal/logx"
 )
 
 // Ports the better-auth admin plugin (defaultRole "user", adminRoles
@@ -23,7 +31,7 @@ var adminPermissions = map[string][]string{
 
 // hasAdminPermission mirrors hasPermission for the default roles.
 func (e *Engine) hasAdminPermission(userID string, role *string, perms map[string][]string) bool {
-	if userID != "" && e.adminUserIDs[userID] {
+	if userID != "" && e.adminUserIDs[strings.ToLower(userID)] {
 		return true
 	}
 	r := "user"
@@ -64,6 +72,9 @@ func (e *Engine) adminSession(c *rc, resource, action, code, message string) (*u
 	if s == nil {
 		return nil, statusOnly(401)
 	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("perform platform administrator actions")
+	}
 	if !e.hasAdminPermission(s.User.ID, s.User.Role, map[string][]string{resource: {action}}) {
 		return nil, apiErr(403, code, message)
 	}
@@ -103,8 +114,342 @@ type userEnvelope struct {
 	User userOut `json:"user"`
 }
 
+// isPlatformAdmin reports whether userID/role grants platform-administrator
+// privileges (either via BETTER_AUTH_ADMIN_USER_IDS or users.role containing
+// "admin").
+func (e *Engine) isPlatformAdmin(userID string, role *string) bool {
+	if userID != "" && e.adminUserIDs[strings.ToLower(userID)] {
+		return true
+	}
+	if role == nil || *role == "" {
+		return false
+	}
+	for _, one := range strings.Split(*role, ",") {
+		if one == "admin" {
+			return true
+		}
+	}
+	return false
+}
+
+// activeOrganisationIDs returns the active organisation IDs for userID using
+// the caller's query/transaction context.
+func (e *Engine) activeOrganisationIDs(ctx context.Context, userID string) ([]string, error) {
+	if !db.IsUUID(userID) {
+		return nil, nil
+	}
+	rows, err := e.q(ctx).Query(ctx, `select m.organisation_id::text from organisation_members m
+join organisations o on o.id = m.organisation_id
+where m.user_id = $1 and m.deleted_at is null and o.deleted_at is null
+order by m.organisation_id asc`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// recordPlatformAdminAudit writes a platform-administrator audit event via the
+// shared audit logger (capturing IP, User-Agent, Request-ID and redaction).
+// When targetUserID is non-empty and orgIDs is nil, the event is written into
+// each active organisation of targetUserID (never the actor's unrelated
+// organisations) so tenants see administrative actions touching their members,
+// falling back to a single organisation-less row when the target has none.
+func (e *Engine) recordPlatformAdminAudit(ctx context.Context, r *http.Request, actorID, action, targetType, targetID, targetUserID string, orgIDs []string, metadata map[string]any) error {
+	if orgIDs == nil && targetUserID != "" {
+		var err error
+		orgIDs, err = e.activeOrganisationIDs(ctx, targetUserID)
+		if err != nil {
+			return err
+		}
+	}
+	meta := audit.MetaFrom(r)
+	if len(orgIDs) == 0 {
+		return e.d.Audit.Record(ctx, meta, audit.Event{
+			ActorID: actorID, Action: action, TargetType: targetType, TargetID: targetID, Metadata: metadata,
+		})
+	}
+	for _, orgID := range orgIDs {
+		if err := e.d.Audit.Record(ctx, meta, audit.Event{
+			OrganisationID: orgID, ActorID: actorID, Action: action, TargetType: targetType, TargetID: targetID, Metadata: metadata,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type platformAdminRecipient struct {
+	ID    string
+	Email string
+}
+
+const (
+	maxAdminNotifyInflight    = 16
+	maxAdminNotifyEmailFanout = 4
+	defaultAdminNotifyTimeout = 45 * time.Second
+	defaultAdminEmailTimeout  = 15 * time.Second
+	adminNotifyDBTimeout      = 10 * time.Second
+)
+
+func truncateRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
+}
+
+func (e *Engine) adminEnvUUIDs() []string {
+	envIDs := make([]string, 0, len(e.adminUserIDs))
+	for id := range e.adminUserIDs {
+		if db.IsUUID(id) {
+			envIDs = append(envIDs, id)
+		}
+	}
+	return envIDs
+}
+
+// otherPlatformAdmins returns all active platform administrators other than
+// actorID (configured via BETTER_AUTH_ADMIN_USER_IDS or users.role='admin').
+func (e *Engine) otherPlatformAdmins(ctx context.Context, actorID string) ([]platformAdminRecipient, error) {
+	rows, err := e.d.DB.System().Query(ctx, `select id::text, email from users
+where id <> $1
+  and disabled_at is null
+  and not (banned and (ban_expires is null or ban_expires > $3))
+  and (id = any($2::uuid[]) or (',' || coalesce(role, '') || ',') like '%,admin,%')
+order by id asc`, actorID, e.adminEnvUUIDs(), e.now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []platformAdminRecipient
+	for rows.Next() {
+		var rec platformAdminRecipient
+		if err := rows.Scan(&rec.ID, &rec.Email); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// otherActivePlatformAdminCountTx counts active platform administrators other
+// than excludeUserID inside the caller's transaction.
+func (e *Engine) otherActivePlatformAdminCountTx(ctx context.Context, excludeUserID string) (int, error) {
+	var count int
+	if err := e.q(ctx).QueryRow(ctx, `select count(*) from users
+where id <> $1
+  and disabled_at is null
+  and not (banned and (ban_expires is null or ban_expires > $3))
+  and (id = any($2::uuid[]) or (',' || coalesce(role, '') || ',') like '%,admin,%')`,
+		excludeUserID, e.adminEnvUUIDs(), e.now()).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// ensureNotLastPlatformAdminTx refuses a role update that would remove the
+// platform administrator privilege from the last active platform administrator.
+func (e *Engine) ensureNotLastPlatformAdminTx(ctx context.Context, targetID, nextRole string) error {
+	if _, err := e.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('platform-admin-guard', 0))`); err != nil {
+		return err
+	}
+	var currentRole *string
+	err := e.q(ctx).QueryRow(ctx, `select role from users where id = $1 for update`, targetID).Scan(&currentRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apiErr(404, "USER_NOT_FOUND", "User not found")
+	}
+	if err != nil {
+		return err
+	}
+	if !e.isPlatformAdmin(targetID, currentRole) || e.isPlatformAdmin(targetID, &nextRole) {
+		return nil
+	}
+	otherCount, err := e.otherActivePlatformAdminCountTx(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if otherCount == 0 {
+		return apiErr(400, "LAST_PLATFORM_ADMIN", "Cannot remove the platform administrator role from the last active platform administrator.")
+	}
+	return nil
+}
+
+// ensureOtherPlatformAdminIfTargetIsAdminTx prevents concurrent ban/remove
+// operations from leaving the installation with no active platform admin.
+func (e *Engine) ensureOtherPlatformAdminIfTargetIsAdminTx(ctx context.Context, targetID string) error {
+	if _, err := e.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('platform-admin-guard', 0))`); err != nil {
+		return err
+	}
+	var currentRole *string
+	err := e.q(ctx).QueryRow(ctx, `select role from users where id = $1 for update`, targetID).Scan(&currentRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apiErr(404, "USER_NOT_FOUND", "User not found")
+	}
+	if err != nil {
+		return err
+	}
+	if !e.isPlatformAdmin(targetID, currentRole) {
+		return nil
+	}
+	otherCount, err := e.otherActivePlatformAdminCountTx(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if otherCount == 0 {
+		return apiErr(400, "LAST_PLATFORM_ADMIN", "Cannot remove or ban the last active platform administrator.")
+	}
+	return nil
+}
+
+// scheduleNotifyOtherPlatformAdmins queues asynchronous in-app and email
+// notices for other active platform administrators to run after the HTTP
+// response has been written, using a detached bounded context so slow or
+// unreachable mail servers never stall admin actions and client disconnects
+// never cancel alerts.
+func (e *Engine) scheduleNotifyOtherPlatformAdmins(c *rc, actor *userRow, eventType, summary string) {
+	if c == nil || actor == nil {
+		return
+	}
+	snapshot := *actor
+	c.after(func() {
+		e.dispatchNotifyOtherPlatformAdmins(snapshot, eventType, summary)
+	})
+}
+
+func (e *Engine) dispatchNotifyOtherPlatformAdmins(actor userRow, eventType, summary string) {
+	e.notifyMu.RLock()
+	sem := e.notifySem
+	overallTimeout := e.notifyTimeout
+	emailTimeout := e.notifyEmailTimeout
+	e.notifyMu.RUnlock()
+	if sem == nil {
+		sem = make(chan struct{}, maxAdminNotifyInflight)
+	}
+	if overallTimeout <= 0 {
+		overallTimeout = defaultAdminNotifyTimeout
+	}
+	if emailTimeout <= 0 {
+		emailTimeout = defaultAdminEmailTimeout
+	}
+	select {
+	case sem <- struct{}{}:
+	default:
+		logx.Warn("auth.admin.notify_dropped", map[string]any{"eventType": eventType, "reason": "queue_full"})
+		return
+	}
+	e.notifyWG.Add(1)
+	go func() {
+		defer func() {
+			<-sem
+			e.notifyWG.Done()
+		}()
+		e.deliverOtherPlatformAdminNotices(actor, eventType, summary, overallTimeout, emailTimeout)
+	}()
+}
+
+func (e *Engine) waitAdminNotifications() {
+	e.notifyWG.Wait()
+}
+
+func (e *Engine) deliverOtherPlatformAdminNotices(actor userRow, eventType, summary string, overallTimeout, emailTimeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), overallTimeout)
+	defer cancel()
+
+	dbTimeout := adminNotifyDBTimeout
+	if overallTimeout < dbTimeout {
+		dbTimeout = overallTimeout
+	}
+	dbCtx, dbCancel := context.WithTimeout(ctx, dbTimeout)
+	recipients, err := e.otherPlatformAdmins(dbCtx, actor.ID)
+	if err != nil {
+		dbCancel()
+		logx.Warn("auth.admin.notify_lookup_failed", map[string]any{"eventType": eventType, "errorType": fmt.Sprintf("%T", err)})
+		return
+	}
+	if len(recipients) == 0 {
+		dbCancel()
+		return
+	}
+	actorLabel := strings.TrimSpace(actor.Name)
+	if actorLabel == "" {
+		actorLabel = actor.Email
+	}
+	title := truncateRunes(fmt.Sprintf("Platform admin %s: %s", actorLabel, summary), 160)
+	subject := "DingoDocs platform administrator action: " + summary
+	body := fmt.Sprintf("Platform administrator %s (%s) performed %s.\n\nDetails: %s\n\nReview the audit log in DingoDocs for full request metadata.", actorLabel, actor.Email, eventType, summary)
+
+	// Record all in-app notifications first so unreachable SMTP never delays or loses them.
+	for _, rec := range recipients {
+		orgs, err := e.activeOrganisationIDs(dbCtx, rec.ID)
+		if err != nil {
+			logx.Warn("auth.admin.notify_orgs_failed", map[string]any{"eventType": eventType, "errorType": fmt.Sprintf("%T", err)})
+			continue
+		}
+		for _, orgID := range orgs {
+			if _, err := e.d.DB.System().Exec(dbCtx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
+values ($1, $2, $3, $4, '/audit')`, orgID, rec.ID, eventType, title); err != nil {
+				logx.Warn("auth.admin.notify_inbox_failed", map[string]any{"eventType": eventType, "errorType": fmt.Sprintf("%T", err)})
+			}
+		}
+	}
+	dbCancel()
+
+	if e.d.Email == nil {
+		return
+	}
+	mailSem := make(chan struct{}, maxAdminNotifyEmailFanout)
+	var mailWG sync.WaitGroup
+	for _, rec := range recipients {
+		if rec.Email == "" {
+			continue
+		}
+		rec := rec
+		mailWG.Add(1)
+		go func() {
+			defer mailWG.Done()
+			select {
+			case mailSem <- struct{}{}:
+			case <-ctx.Done():
+				logx.Error("auth.email.failed", map[string]any{
+					"purpose":   "platform_admin_alert",
+					"eventType": eventType,
+					"errorType": fmt.Sprintf("%T", ctx.Err()),
+					"timedOut":  errors.Is(ctx.Err(), context.DeadlineExceeded),
+				})
+				return
+			}
+			defer func() { <-mailSem }()
+			mailCtx, mailCancel := context.WithTimeout(ctx, emailTimeout)
+			defer mailCancel()
+			if err := email.SendAlert(mailCtx, e.d.Email, rec.Email, subject, body); err != nil {
+				logx.Error("auth.email.failed", map[string]any{
+					"purpose":   "platform_admin_alert",
+					"eventType": eventType,
+					"errorType": fmt.Sprintf("%T", err),
+					"timedOut":  errors.Is(err, context.DeadlineExceeded) || errors.Is(mailCtx.Err(), context.DeadlineExceeded),
+				})
+			}
+		}()
+	}
+	mailWG.Wait()
+}
+
 func (e *Engine) adminSetRole(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "user", "set-role", "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "You are not allowed to change users role"); err != nil {
+	actor, err := e.adminSession(c, "user", "set-role", "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "You are not allowed to change users role")
+	if err != nil {
 		return nil, err
 	}
 	id, err := c.requireUserID("userId")
@@ -115,16 +460,45 @@ func (e *Engine) adminSetRole(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.adminTarget(c, id); err != nil {
-		return nil, err
-	}
-	u, err := scanUser(e.q(c.ctx).QueryRow(c.ctx, `update users set role = $2, updated_at = $3 where id = $1 returning `+userColumns, id, role, e.now()))
+	target, err := e.adminTarget(c, id)
 	if err != nil {
 		return nil, err
 	}
-	if u == nil {
-		return nil, apiErr(404, "USER_NOT_FOUND", "User not found")
+	targetID := target.ID
+	prevRole := ""
+	if target.Role != nil {
+		prevRole = *target.Role
 	}
+	var u *userRow
+	var deleted []sessionRow
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if err := e.ensureNotLastPlatformAdminTx(ctx, targetID, role); err != nil {
+			return err
+		}
+		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set role = $2, updated_at = $3 where id = $1 returning `+userColumns, targetID, role, e.now()))
+		if err != nil {
+			return err
+		}
+		if updated == nil {
+			return apiErr(404, "USER_NOT_FOUND", "User not found")
+		}
+		u = updated
+		deleted, err = e.deleteUserSessionsTx(ctx, targetID)
+		if err != nil {
+			return err
+		}
+		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.role_changed", "user", targetID, targetID, nil, map[string]any{
+			"from":          prevRole,
+			"to":            role,
+			"sessionsEnded": len(deleted),
+		})
+	}); err != nil {
+		return nil, err
+	}
+	for _, s := range deleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.user.role_changed", fmt.Sprintf("changed platform role for %s to %s", target.Email, role))
 	return userEnvelope{u.out()}, nil
 }
 
@@ -147,7 +521,8 @@ func roleValue(v any) (string, error) {
 }
 
 func (e *Engine) adminGetUser(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "user", "get", "YOU_ARE_NOT_ALLOWED_TO_GET_USER", "You are not allowed to get user"); err != nil {
+	actor, err := e.adminSession(c, "user", "get", "YOU_ARE_NOT_ALLOWED_TO_GET_USER", "You are not allowed to get user")
+	if err != nil {
 		return nil, err
 	}
 	if !c.query.Has("id") {
@@ -155,6 +530,9 @@ func (e *Engine) adminGetUser(c *rc) (any, error) {
 	}
 	u, err := e.adminTarget(c, c.query.Get("id"))
 	if err != nil {
+		return nil, err
+	}
+	if err := e.recordPlatformAdminAudit(c.ctx, c.r, actor.ID, "platform_admin.user.viewed", "user", u.ID, u.ID, nil, nil); err != nil {
 		return nil, err
 	}
 	return u.out(), nil
@@ -167,6 +545,9 @@ func (e *Engine) adminCreateUser(c *rc) (any, error) {
 	}
 	if s == nil {
 		return nil, statusOnly(401)
+	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("perform platform administrator actions")
 	}
 	if !e.hasAdminPermission(s.User.ID, s.User.Role, map[string][]string{"user": {"create"}}) {
 		return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS", "You are not allowed to create users")
@@ -219,14 +600,19 @@ func (e *Engine) adminCreateUser(c *rc) (any, error) {
 			break
 		}
 	}
-	if err := validateAdminBanExpires(userData); err != nil {
-		return nil, err
-	}
 	// The core fields come from the body (createUser spreads ...userData
 	// first, then email/name/role), and the adapter keeps only schema
 	// fields; id/createdAt/updatedAt are not client-settable here.
 	for _, key := range []string{"email", "name", "role", "id", "createdAt", "updatedAt"} {
 		delete(userData, key)
+	}
+	if err := validateAdminUserData(userData); err != nil {
+		return nil, err
+	}
+	if rawTF, ok := userData["twoFactorEnabled"]; ok {
+		if rawTF.(bool) {
+			return nil, apiErr(400, "TWO_FACTOR_NOT_ENROLLED", "Cannot enable two-factor authentication because this user does not have a verified authenticator enrolled.")
+		}
 	}
 	emailAddr = strings.ToLower(emailAddr)
 	if !isEmail(emailAddr) {
@@ -264,13 +650,21 @@ func (e *Engine) adminCreateUser(c *rc) (any, error) {
 		}
 		created = u
 		if hash != "" {
-			return e.linkCredential(ctx, u.ID, hash)
+			if err := e.linkCredential(ctx, u.ID, hash); err != nil {
+				return err
+			}
 		}
-		return nil
+		return e.recordPlatformAdminAudit(ctx, c.r, s.User.ID, "platform_admin.user.created", "user", u.ID, u.ID, []string{}, map[string]any{
+			"role":        role,
+			"hasPassword": hash != "",
+			"banned":      u.Banned,
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
+	actor := userFromSession(s.User)
+	e.scheduleNotifyOtherPlatformAdmins(c, &actor, "platform_admin.user.created", fmt.Sprintf("created user account %s (role %s)", created.Email, role))
 	return userEnvelope{created.out()}, nil
 }
 
@@ -314,12 +708,6 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 		if !can("ban") {
 			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users")
 		}
-		if data["banned"] == true && id == actor.ID {
-			return nil, apiErr(400, "YOU_CANNOT_BAN_YOURSELF", "You cannot ban yourself")
-		}
-		if err := validateAdminBanExpires(data); err != nil {
-			return nil, err
-		}
 	}
 	if has("email") || has("emailVerified") {
 		if !can("set-email") {
@@ -331,26 +719,77 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PHONE_NUMBER", "You are not allowed to update users phone number")
 		}
 	}
+	if err := validateAdminUserData(data); err != nil {
+		return nil, err
+	}
+	before, err := e.adminTarget(c, id)
+	if err != nil {
+		return nil, err
+	}
+	targetID := before.ID
+	bannedTrue, _ := data["banned"].(bool)
+	if bannedTrue && targetID == actor.ID {
+		return nil, apiErr(400, "YOU_CANNOT_BAN_YOURSELF", "You cannot ban yourself")
+	}
 	if v, ok := data["email"]; ok {
-		emailAddr := strings.ToLower(toString(v))
+		emailAddr := strings.ToLower(v.(string))
 		if !isEmail(emailAddr) {
 			return nil, errInvalidEmail()
 		}
 		if existing, err := e.findUserByEmail(c.ctx, emailAddr); err != nil {
 			return nil, err
-		} else if existing != nil && existing.ID != id {
+		} else if existing != nil && existing.ID != targetID {
 			return nil, apiErr(400, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", "User already exists. Use another email.")
 		}
 		data["email"] = emailAddr
 	}
-	if _, err := e.adminTarget(c, id); err != nil {
-		return nil, err
-	}
-	sets, args := userAssignments(data, []any{id})
+	sets, args := userAssignments(data, []any{targetID})
 	args = append(args, e.now())
 	sets = append(sets, "updated_at = $"+strconv.Itoa(len(args)))
+	updatedFields := make([]string, 0, len(data))
+	for k := range data {
+		if _, ok := adminUserColumns[k]; ok {
+			updatedFields = append(updatedFields, k)
+		}
+	}
+	sort.Strings(updatedFields)
+	endSessions := bannedTrue || has("role") || has("twoFactorEnabled") || has("email")
+	enableTwoFactor := false
+	disableTwoFactor := false
+	if has("twoFactorEnabled") {
+		tfBool := data["twoFactorEnabled"].(bool)
+		enableTwoFactor = tfBool
+		disableTwoFactor = !tfBool
+	}
 	var u *userRow
+	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if has("role") {
+			if err := e.ensureNotLastPlatformAdminTx(ctx, targetID, data["role"].(string)); err != nil {
+				return err
+			}
+		}
+		if bannedTrue {
+			if err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
+				return err
+			}
+		}
+		if enableTwoFactor {
+			var uid string
+			if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, targetID).Scan(&uid); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return apiErr(404, "USER_NOT_FOUND", "User not found")
+				}
+				return err
+			}
+			tf, err := e.findTwoFactor(ctx, targetID)
+			if err != nil {
+				return err
+			}
+			if tf == nil || !tf.Verified {
+				return apiErr(400, "TWO_FACTOR_NOT_ENROLLED", "Cannot enable two-factor authentication because this user does not have a verified authenticator enrolled.")
+			}
+		}
 		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1 returning `+userColumns, args...))
 		if err != nil {
 			return err
@@ -359,13 +798,44 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 			return apiErr(404, "USER_NOT_FOUND", "User not found")
 		}
 		u = updated
-		if data["banned"] == true {
-			return e.deleteUserSessions(ctx, c.r, id)
+		if disableTwoFactor {
+			if _, err := e.q(ctx).Exec(ctx, `delete from two_factor where user_id = $1`, targetID); err != nil {
+				return err
+			}
 		}
-		return nil
+		if endSessions {
+			deleted, err = e.deleteUserSessionsTx(ctx, targetID)
+			if err != nil {
+				return err
+			}
+		}
+		meta := map[string]any{
+			"fields":        updatedFields,
+			"sessionsEnded": len(deleted),
+		}
+		if has("role") {
+			prevRole := ""
+			if before.Role != nil {
+				prevRole = *before.Role
+			}
+			meta["roleFrom"] = prevRole
+			meta["roleTo"] = data["role"]
+		}
+		if has("twoFactorEnabled") {
+			meta["twoFactorFrom"] = before.TwoFactorEnabled
+			meta["twoFactorTo"] = u.TwoFactorEnabled
+		}
+		if has("banned") {
+			meta["banned"] = u.Banned
+		}
+		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.updated", "user", targetID, targetID, nil, meta)
 	}); err != nil {
 		return nil, err
 	}
+	for _, s := range deleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.user.updated", fmt.Sprintf("updated account %s (%s)", u.Email, strings.Join(updatedFields, ", ")))
 	return u.out(), nil
 }
 
@@ -428,7 +898,8 @@ func toString(v any) string {
 var listUserFields = map[string]string{"email": "email", "name": "name", "role": "role", "createdAt": "created_at", "updatedAt": "updated_at", "id": "id", "banned": "banned", "emailVerified": "email_verified"}
 
 func (e *Engine) adminListUsers(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "user", "list", "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS", "You are not allowed to list users"); err != nil {
+	actor, err := e.adminSession(c, "user", "list", "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS", "You are not allowed to list users")
+	if err != nil {
 		return nil, err
 	}
 	var args db.Args
@@ -518,11 +989,28 @@ func (e *Engine) adminListUsers(c *rc) (any, error) {
 	if offset > 0 {
 		resp.Offset = &offset
 	}
+	meta := map[string]any{"total": total, "returned": len(users)}
+	if limit > 0 {
+		meta["limit"] = limit
+	}
+	if offset > 0 {
+		meta["offset"] = offset
+	}
+	if sf := c.query.Get("searchField"); sf != "" {
+		meta["searchField"] = sf
+	}
+	if ff := c.query.Get("filterField"); ff != "" {
+		meta["filterField"] = ff
+	}
+	if err := e.recordPlatformAdminAudit(c.ctx, c.r, actor.ID, "platform_admin.users.listed", "user", "", "", []string{}, meta); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
 func (e *Engine) adminListUserSessions(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "session", "list", "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS", "You are not allowed to list users sessions"); err != nil {
+	actor, err := e.adminSession(c, "session", "list", "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS", "You are not allowed to list users sessions")
+	if err != nil {
 		return nil, err
 	}
 	id, err := c.requireUserID("userId")
@@ -530,14 +1018,26 @@ func (e *Engine) adminListUserSessions(c *rc) (any, error) {
 		return nil, err
 	}
 	out := []sessionOut{}
+	targetID := id
+	targetUserID := ""
 	if db.IsUUID(id) {
-		list, err := e.listActiveSessions(c.ctx, id)
+		targetID = strings.ToLower(strings.TrimSpace(id))
+		if u, err := e.findUserByID(c.ctx, targetID); err != nil {
+			return nil, err
+		} else if u != nil {
+			targetID = u.ID
+		}
+		list, err := e.listActiveSessions(c.ctx, targetID)
 		if err != nil {
 			return nil, err
 		}
 		for _, s := range list {
 			out = append(out, s.out())
 		}
+		targetUserID = targetID
+	}
+	if err := e.recordPlatformAdminAudit(c.ctx, c.r, actor.ID, "platform_admin.user_sessions.listed", "user", targetID, targetUserID, nil, map[string]any{"sessionCount": len(out)}); err != nil {
+		return nil, err
 	}
 	return struct {
 		Sessions []sessionOut `json:"sessions"`
@@ -557,10 +1057,12 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.adminTarget(c, id); err != nil {
+	target, err := e.adminTarget(c, id)
+	if err != nil {
 		return nil, err
 	}
-	if id == actor.ID {
+	targetID := target.ID
+	if targetID == actor.ID {
 		return nil, apiErr(400, "YOU_CANNOT_BAN_YOURSELF", "You cannot ban yourself")
 	}
 	if reason == "" {
@@ -578,8 +1080,12 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 		}
 	}
 	var u *userRow
+	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1 returning `+userColumns, id, reason, expires, e.now()))
+		if err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
+			return err
+		}
+		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1 returning `+userColumns, targetID, reason, expires, e.now()))
 		if err != nil {
 			return err
 		}
@@ -587,31 +1093,54 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 			return apiErr(404, "USER_NOT_FOUND", "User not found")
 		}
 		u = updated
-		return e.deleteUserSessions(ctx, c.r, id)
+		deleted, err = e.deleteUserSessionsTx(ctx, targetID)
+		if err != nil {
+			return err
+		}
+		meta := map[string]any{"banReason": reason, "sessionsEnded": len(deleted)}
+		if expires != nil {
+			meta["banExpires"] = expires.UTC().Format(time.RFC3339)
+		}
+		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.banned", "user", targetID, targetID, nil, meta)
 	}); err != nil {
 		return nil, err
 	}
+	for _, s := range deleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.user.banned", fmt.Sprintf("banned user account %s", target.Email))
 	return userEnvelope{u.out()}, nil
 }
 
 func (e *Engine) adminUnbanUser(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "user", "ban", "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users"); err != nil {
+	actor, err := e.adminSession(c, "user", "ban", "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users")
+	if err != nil {
 		return nil, err
 	}
 	id, err := c.requireUserID("userId")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.adminTarget(c, id); err != nil {
-		return nil, err
-	}
-	u, err := scanUser(e.q(c.ctx).QueryRow(c.ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1 returning `+userColumns, id, e.now()))
+	target, err := e.adminTarget(c, id)
 	if err != nil {
 		return nil, err
 	}
-	if u == nil {
-		return nil, apiErr(404, "USER_NOT_FOUND", "User not found")
+	targetID := target.ID
+	var u *userRow
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1 returning `+userColumns, targetID, e.now()))
+		if err != nil {
+			return err
+		}
+		if updated == nil {
+			return apiErr(404, "USER_NOT_FOUND", "User not found")
+		}
+		u = updated
+		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.unbanned", "user", targetID, targetID, nil, nil)
+	}); err != nil {
+		return nil, err
 	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.user.unbanned", fmt.Sprintf("unbanned user account %s", target.Email))
 	return userEnvelope{u.out()}, nil
 }
 
@@ -628,16 +1157,7 @@ func (e *Engine) adminImpersonate(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	targetRole := "user"
-	if target.Role != nil && *target.Role != "" {
-		targetRole = *target.Role
-	}
-	isAdmin := e.adminUserIDs[target.ID]
-	for _, r := range strings.Split(targetRole, ",") {
-		if r == "admin" {
-			isAdmin = true
-		}
-	}
+	isAdmin := e.isPlatformAdmin(target.ID, target.Role)
 	if isAdmin && !e.hasAdminPermission(actor.ID, actor.Role, map[string][]string{"user": {"impersonate-admins"}}) {
 		return nil, apiErr(403, "YOU_CANNOT_IMPERSONATE_ADMINS", "You cannot impersonate admins")
 	}
@@ -649,10 +1169,20 @@ func (e *Engine) adminImpersonate(c *rc) (any, error) {
 		return nil, statusOnly(401)
 	}
 	expires := e.now().Add(time.Hour)
-	s, err := e.createSession(c, target.ID, createSessionOpts{dontRemember: true, impersonatedBy: &actor.ID, expiresAt: &expires})
+	s, err := e.createSession(c, target.ID, createSessionOpts{dontRemember: true, impersonatedBy: &actor.ID, expiresAt: &expires, absoluteExpiresAt: &expires})
 	if err != nil {
 		return nil, err
 	}
+	if err := e.recordPlatformAdminAudit(c.ctx, c.r, actor.ID, "platform_admin.impersonation.started", "user", target.ID, target.ID, nil, map[string]any{
+		"impersonatedBy":        actor.ID,
+		"impersonatedByEmail":   actor.Email,
+		"impersonatedUserId":    target.ID,
+		"impersonatedUserEmail": target.Email,
+		"sessionId":             s.ID,
+	}); err != nil {
+		return nil, err
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.impersonation.started", fmt.Sprintf("started impersonating %s", target.Email))
 	c.deleteSessionCookie(false)
 	dontRemember, _ := c.signedCookie(e.names.DontRemember)
 	c.setSignedCookie(e.cookieName("admin_session"), cur.Session.Token+":"+dontRemember, c.sessionTokenOptions())
@@ -708,6 +1238,16 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
 		return nil, err
 	}
+	if err := e.recordPlatformAdminAudit(c.ctx, c.r, admin.ID, "platform_admin.impersonation.stopped", "user", s.User.ID, s.User.ID, nil, map[string]any{
+		"impersonatedBy":        admin.ID,
+		"impersonatedByEmail":   admin.Email,
+		"impersonatedUserId":    s.User.ID,
+		"impersonatedUserEmail": s.User.Email,
+		"sessionId":             s.Session.ID,
+	}); err != nil {
+		return nil, err
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, admin, "platform_admin.impersonation.stopped", fmt.Sprintf("stopped impersonating %s", s.User.Email))
 	dr := len(parts) == 2 && parts[1] != ""
 	c.setSessionCookie(adminSession.Token, &dr)
 	c.expireCookie(e.cookieName("admin_session"), e.authCookieOptions(nil))
@@ -722,7 +1262,8 @@ type successResponse struct {
 }
 
 func (e *Engine) adminRevokeUserSession(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "session", "revoke", "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS", "You are not allowed to revoke users sessions"); err != nil {
+	actor, err := e.adminSession(c, "session", "revoke", "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS", "You are not allowed to revoke users sessions")
+	if err != nil {
 		return nil, err
 	}
 	if err := c.requireObject(); err != nil {
@@ -732,8 +1273,25 @@ func (e *Engine) adminRevokeUserSession(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	existing, err := e.findSessionByToken(c.ctx, token)
+	if err != nil {
+		return nil, err
+	}
 	if err := e.deleteSession(c.ctx, c.r, token); err != nil {
 		return nil, err
+	}
+	targetID, targetUserID := "", ""
+	meta := map[string]any{"found": existing != nil}
+	if existing != nil {
+		targetID = existing.ID
+		targetUserID = existing.UserID
+		meta["targetUserId"] = existing.UserID
+	}
+	if err := e.recordPlatformAdminAudit(c.ctx, c.r, actor.ID, "platform_admin.session.revoked", "session", targetID, targetUserID, nil, meta); err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.session.revoked", fmt.Sprintf("revoked session %s for user %s", existing.ID, existing.UserID))
 	}
 	return successResponse{true}, nil
 }
@@ -748,14 +1306,21 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 		return nil, err
 	}
 	if db.IsUUID(id) {
+		targetID := strings.ToLower(strings.TrimSpace(id))
+		if u, err := e.findUserByID(c.ctx, targetID); err != nil {
+			return nil, err
+		} else if u != nil {
+			targetID = u.ID
+		}
 		var deleted []sessionRow
+		totalKeys := 0
 		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 			var err error
-			deleted, err = e.deleteUserSessionsTx(ctx, id)
+			deleted, err = e.deleteUserSessionsTx(ctx, targetID)
 			if err != nil {
 				return err
 			}
-			rows, err := e.q(ctx).Query(ctx, `update api_keys set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null returning organisation_id::text`, id)
+			rows, err := e.q(ctx).Query(ctx, `update api_keys set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null returning organisation_id::text`, targetID)
 			if err != nil {
 				return err
 			}
@@ -771,6 +1336,7 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 					orgOrder = append(orgOrder, orgID)
 				}
 				byOrg[orgID]++
+				totalKeys++
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
@@ -782,7 +1348,7 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 					ActorID:        actor.ID,
 					Action:         "authentication.sessions.admin_revoked",
 					TargetType:     "user",
-					TargetID:       id,
+					TargetID:       targetID,
 					Metadata: map[string]any{
 						"apiAccessEnded": byOrg[orgID],
 						"scope":          "global_admin",
@@ -791,13 +1357,17 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 					return err
 				}
 			}
-			return nil
+			return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.sessions.revoked", "user", targetID, targetID, nil, map[string]any{
+				"sessionCount":   len(deleted),
+				"apiAccessEnded": totalKeys,
+			})
 		}); err != nil {
 			return nil, err
 		}
 		for _, s := range deleted {
 			e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
 		}
+		e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.sessions.revoked", fmt.Sprintf("revoked %d session(s) for user %s", len(deleted), targetID))
 	}
 	return successResponse{true}, nil
 }
@@ -811,29 +1381,54 @@ func (e *Engine) adminRemoveUser(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if id == actor.ID {
-		return nil, apiErr(400, "YOU_CANNOT_REMOVE_YOURSELF", "You cannot remove yourself")
-	}
-	if _, err := e.adminTarget(c, id); err != nil {
+	target, err := e.adminTarget(c, id)
+	if err != nil {
 		return nil, err
 	}
+	targetID := target.ID
+	if targetID == actor.ID {
+		return nil, apiErr(400, "YOU_CANNOT_REMOVE_YOURSELF", "You cannot remove yourself")
+	}
+	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if err := e.deleteUserSessions(ctx, c.r, id); err != nil {
+		if err := e.ensureOtherPlatformAdminIfTargetIsAdminTx(ctx, targetID); err != nil {
 			return err
 		}
-		_, err := e.q(ctx).Exec(ctx, `delete from users where id = $1`, id)
-		return err
+		orgIDs, err := e.activeOrganisationIDs(ctx, targetID)
+		if err != nil {
+			return err
+		}
+		deleted, err = e.deleteUserSessionsTx(ctx, targetID)
+		if err != nil {
+			return err
+		}
+		if _, err := e.q(ctx).Exec(ctx, `delete from users where id = $1`, targetID); err != nil {
+			return err
+		}
+		prevRole := ""
+		if target.Role != nil {
+			prevRole = *target.Role
+		}
+		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.removed", "user", targetID, "", orgIDs, map[string]any{
+			"previousRole":  prevRole,
+			"sessionsEnded": len(deleted),
+		})
 	}); err != nil {
 		if db.IsKeptRecord(err) {
 			return nil, apiErr(409, "USER_HAS_RECORDS", "This account appears in the audit history or in other records that must keep its name, so it can't be deleted. Ban it instead. Nothing was changed.")
 		}
 		return nil, err
 	}
+	for _, s := range deleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.user.removed", fmt.Sprintf("removed user account %s", target.Email))
 	return successResponse{true}, nil
 }
 
 func (e *Engine) adminSetUserPassword(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "user", "set-password", "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PASSWORD", "You are not allowed to set users password"); err != nil {
+	actor, err := e.adminSession(c, "user", "set-password", "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PASSWORD", "You are not allowed to set users password")
+	if err != nil {
 		return nil, err
 	}
 	id, err := c.requireUserID("userId")
@@ -855,19 +1450,36 @@ func (e *Engine) adminSetUserPassword(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var deleted []sessionRow
 	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 		accountID, _, err := e.credentialAccount(ctx, user.ID)
 		if err != nil {
 			return err
 		}
 		if accountID != "" {
-			return e.updatePassword(ctx, user.ID, hash)
+			if err := e.updatePassword(ctx, user.ID, hash); err != nil {
+				return err
+			}
+		} else {
+			if err := e.linkCredential(ctx, user.ID, hash); err != nil {
+				return err
+			}
 		}
-		return e.linkCredential(ctx, user.ID, hash)
+		deleted, err = e.deleteUserSessionsTx(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		return e.recordPlatformAdminAudit(ctx, c.r, actor.ID, "platform_admin.user.password_set", "user", user.ID, user.ID, nil, map[string]any{
+			"sessionsEnded": len(deleted),
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
+	for _, s := range deleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
+	}
+	e.scheduleNotifyOtherPlatformAdmins(c, actor, "platform_admin.user.password_set", fmt.Sprintf("set a new password for %s", user.Email))
 	return statusResponse{true}, nil
 }
 
@@ -958,4 +1570,32 @@ func validateAdminBanExpires(data map[string]any) error {
 		return validationError("banExpires", "Invalid input: expected ISO 8601 timestamp")
 	}
 	return nil
+}
+
+// validateAdminUserData strictly validates the Go type of every writable field
+// in adminUserColumns so PostgreSQL text coercion (e.g. "true" for boolean
+// columns) cannot bypass Go-side checks.
+func validateAdminUserData(data map[string]any) error {
+	for _, key := range []string{"banned", "emailVerified", "twoFactorEnabled"} {
+		if v, ok := data[key]; ok {
+			if _, isBool := v.(bool); !isBool {
+				return validationError("data."+key, "Invalid input: expected boolean, received "+describe(v))
+			}
+		}
+	}
+	for _, key := range []string{"name", "email", "timeZone"} {
+		if v, ok := data[key]; ok {
+			if _, isStr := v.(string); !isStr {
+				return validationError("data."+key, "Invalid input: expected string, received "+describe(v))
+			}
+		}
+	}
+	for _, key := range []string{"image", "banReason"} {
+		if v, ok := data[key]; ok && v != nil {
+			if _, isStr := v.(string); !isStr {
+				return validationError("data."+key, "Invalid input: expected string, received "+describe(v))
+			}
+		}
+	}
+	return validateAdminBanExpires(data)
 }

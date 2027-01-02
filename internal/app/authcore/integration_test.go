@@ -26,13 +26,19 @@ import (
 	"dingodocs/internal/server"
 )
 
-// captureEmail records authentication emails (magic links, verify, reset).
+type capturedAlert struct {
+	To, Subject, Text string
+}
+
+// captureEmail records authentication emails (magic links, verify, reset) and alerts.
 type captureEmail struct {
 	mu       sync.Mutex
 	sent     map[string]string
 	sentOrg  map[string]string
+	alerts   []capturedAlert
 	failNext error
 	onSend   func(to, link, orgName string) error
+	onAlert  func(ctx context.Context, to, subject, text string) error
 }
 
 func (c *captureEmail) SendAuthentication(_ context.Context, to, link string, _ email.Purpose) error {
@@ -71,6 +77,39 @@ func (c *captureEmail) SendInvitation(_ context.Context, to, link, orgName strin
 	}
 	c.sentOrg[to] = orgName
 	return nil
+}
+
+func (c *captureEmail) SendAlert(ctx context.Context, to, subject, text string) error {
+	c.mu.Lock()
+	fn := c.onAlert
+	c.mu.Unlock()
+	if fn != nil {
+		if err := fn(ctx, to, subject, text); err != nil {
+			return err
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.alerts = append(c.alerts, capturedAlert{To: to, Subject: subject, Text: text})
+	return nil
+}
+
+func (c *captureEmail) setOnAlert(fn func(ctx context.Context, to, subject, text string) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onAlert = fn
+}
+
+func (c *captureEmail) alertsFor(to string) []capturedAlert {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []capturedAlert
+	for _, a := range c.alerts {
+		if a.To == to {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (c *captureEmail) setOnSend(fn func(to, link, orgName string) error) {
@@ -233,6 +272,7 @@ func newHarnessWith(t *testing.T, env map[string]string, pwned func(context.Cont
 	hs := &harness{t: t, srv: srv, deps: deps, pool: pool, mail: mail, base: base, started: time.Now().Add(-time.Second), written: written}
 	t.Cleanup(func() {
 		srv.Close()
+		authcore.WaitAdminNotificationsForTests(deps)
 		hs.cleanup()
 		pool.Close()
 	})

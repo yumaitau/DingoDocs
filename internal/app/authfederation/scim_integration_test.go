@@ -535,6 +535,28 @@ values ($1, $2, 'personal', $3, $3, 'SCIM PAT', 'dd_pat_scim', $4, array['findin
 		if got := membership(ids["orgA"], ids["shared"]).Role; got != "read_only" {
 			t.Fatalf("untrimmed group ' Leads ' mapped role = %q, want read_only", got)
 		}
+		if membership(ids["orgA"], ids["shared"]).SessionsRevokedAt == nil {
+			t.Fatal("SCIM group role change did not set sessions_revoked_at on orgA")
+		}
+		if membership(ids["orgB"], ids["shared"]).SessionsRevokedAt != nil {
+			t.Fatal("SCIM group role change in orgA must not revoke orgB sessions")
+		}
+		// Single-org user: SCIM group role change also deletes active rows from sessions.
+		singleUser := uuid.NewString()
+		e.exec(`insert into users (id, email, name, email_verified) values ($1, $2, 'SCIM Single', true)`, singleUser, "scim-single-"+singleUser[:8]+"@"+domain)
+		e.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, ids["orgA"], singleUser)
+		e.exec(`insert into sessions (user_id, token, expires_at) values ($1, $2, now() + interval '4 hours')`, singleUser, "scim-tok-"+singleUser)
+		t.Cleanup(func() {
+			e.exec(`delete from sessions where user_id = $1`, singleUser)
+			e.exec(`delete from organisation_members where user_id = $1`, singleUser)
+			e.exec(`delete from users where id = $1`, singleUser)
+		})
+		if r := e.do("PATCH", "/api/scim/v2/Groups/IExlYWRzIA", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"`+singleUser+`"}]}]}`, auth); r.Code != 200 {
+			t.Fatalf("SCIM single-org role change => %d %s", r.Code, r.Body.String())
+		}
+		if e.count(`select count(*)::int from sessions where user_id = $1`, singleUser) != 0 {
+			t.Fatal("SCIM role change did not delete sessions for single-org user")
+		}
 		var scimEngRole string
 		if err := e.pool.QueryRow(ctx, `select role::text from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null`, ids["orgA"], scimEngID, ids["shared"]).Scan(&scimEngRole); err != nil || scimEngRole != "read_only" {
 			t.Fatalf("SCIM read_only demotion left engagement role = (%q, %v), want read_only", scimEngRole, err)

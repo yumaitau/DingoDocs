@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
@@ -74,6 +75,9 @@ func (s *ScimService) now() time.Time {
 // CreateScimToken mirrors createScimToken: revoke active tokens, insert a
 // new one, audit scim.token.created. Returns the plaintext once.
 func (s *ScimService) CreateScimToken(ctx context.Context, organisationID, userID string) (id, token string, createdAt time.Time, err error) {
+	if audit.IsImpersonating(ctx) {
+		return "", "", time.Time{}, apperr.PermissionDenied("scim_token:create", audit.ImpersonationRefusalMessage("create SCIM tokens"))
+	}
 	buf := make([]byte, 32)
 	if _, err = rand.Read(buf); err != nil {
 		return
@@ -866,10 +870,25 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 				if role == roleName || scimProtectedRoles[role] {
 					continue
 				}
-				if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, id, roleName, sc.OrganisationID); err != nil {
+				revokedAt := time.Now()
+				if _, err := q.Exec(ctx, `update organisation_members set role = $2, sessions_revoked_at = $3 where id = $1 and organisation_id = $4`, id, roleName, revokedAt, sc.OrganisationID); err != nil {
 					return err
 				}
 				meta := map[string]any{"group": displayName, "from": role, "to": roleName}
+				var hasOtherOrg bool
+				if err := q.QueryRow(ctx, `select exists (
+  select 1 from organisation_members om join organisations oo on oo.id = om.organisation_id
+  where om.user_id = $1 and om.organisation_id <> $2 and om.deleted_at is null and oo.deleted_at is null
+)`, userID, sc.OrganisationID).Scan(&hasOtherOrg); err != nil {
+					return err
+				}
+				if !hasOtherOrg {
+					res, err := q.Exec(ctx, `delete from sessions where user_id = $1 or lower(impersonated_by) = lower($1::text)`, userID)
+					if err != nil {
+						return err
+					}
+					meta["sessionsEnded"] = res.RowsAffected()
+				}
 				if roleName == string(authz.ReadOnly) {
 					eng, err := q.Exec(ctx, `update engagement_members set role = 'read_only' where organisation_id = $1 and user_id = $2 and deleted_at is null and role <> 'read_only'`, sc.OrganisationID, userID)
 					if err != nil {

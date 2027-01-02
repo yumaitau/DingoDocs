@@ -97,6 +97,7 @@ func timePtr(t *db.Time) *time.Time {
 // metadata, no redaction pass and no SIEM forwarding (only recordAudit did
 // those). It commits with the surrounding transaction.
 func (s *Service) record(ctx context.Context, e audit.Event) error {
+	e.Metadata = audit.ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
 	metadata := e.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}

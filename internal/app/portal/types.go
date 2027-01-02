@@ -13,9 +13,12 @@ import (
 type Actor struct {
 	OrganisationID string
 	UserID         string
+	ImpersonatedBy string
 }
 
-func actorOf(a authz.Actor) Actor { return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID} }
+func actorOf(a authz.Actor) Actor {
+	return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ImpersonatedBy: a.ImpersonatedBy}
+}
 
 // Finding statuses a client may see (visibleFindingStatuses).
 var visibleFindingStatuses = authz.ClientFindingStatuses

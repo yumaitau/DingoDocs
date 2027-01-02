@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/httpx"
@@ -33,6 +34,7 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	root.Use(recoverer)
 	root.Use(httpx.SecurityHeaders(d.Config.Env == "development"))
 	root.Use(httpx.ForwardedFor)
+	root.Use(audit.ContextMiddleware)
 	root.Use(authz.CacheMiddleware)
 	root.Use(nextPathRedirects)
 	root.Use(nextRouteMethods(root))

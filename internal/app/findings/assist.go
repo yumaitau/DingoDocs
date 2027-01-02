@@ -21,6 +21,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/integrationcrypto"
@@ -561,14 +562,16 @@ values ($1,$2,$3,$4,$5,$6,$7,$8,'untrusted_draft') returning id`, org, a.UserID,
 			hex.EncodeToString(sum[:]), output, confirmation).Scan(&runID); err != nil {
 			return err
 		}
+		actorID := a.UserID
 		metadata := map[string]any{"provider": cfg.provider, "model": cfg.model, "purpose": "finding." + action, "findingId": findingID}
 		if image != nil {
 			metadata["evidenceId"] = evidenceID
 		}
 		metadata["status"] = "untrusted_draft"
+		metadata = audit.ApplyImpersonation(ctx, &actorID, metadata)
 		meta, _ := json.Marshal(metadata)
 		_, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,'ai.draft.generated','ai_assist_run',$3,$4)`, org, a.UserID, runID, meta)
+values ($1,$2,'ai.draft.generated','ai_assist_run',$3,$4)`, org, actorID, runID, meta)
 		return err
 	})
 	if err != nil {

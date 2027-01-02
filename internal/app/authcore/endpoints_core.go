@@ -546,7 +546,7 @@ func (e *Engine) revokeOtherSessions(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := e.deleteSessionsWhere(c.ctx, c.r, `user_id = $1 and token <> $2 and expires_at > $3`, s.User.ID, s.Session.Token, e.now()); err != nil {
+	if err := e.deleteSessionsWhere(c.ctx, c.r, `(user_id = $1 or lower(impersonated_by) = lower($1::text)) and token <> $2 and expires_at > $3`, s.User.ID, s.Session.Token, e.now()); err != nil {
 		return nil, err
 	}
 	return statusResponse{true}, nil
@@ -620,6 +620,9 @@ func (e *Engine) changePassword(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("change passwords")
+	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
 	}
@@ -674,7 +677,8 @@ func (e *Engine) changePassword(c *rc) (any, error) {
 		}
 		cc := *c
 		cc.ctx = ctx
-		sess, err := e.createSession(&cc, s.User.ID, createSessionOpts{})
+		_, dontRemember := c.signedCookie(e.names.DontRemember)
+		sess, err := e.createSession(&cc, s.User.ID, replaceSessionOpts(s.Session, dontRemember, nil))
 		created = sess
 		return err
 	})
@@ -693,6 +697,9 @@ func (e *Engine) verifyPassword(c *rc) (any, error) {
 	s, err := c.requireSession()
 	if err != nil {
 		return nil, err
+	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("verify account passwords")
 	}
 	if err := c.requireObject(); err != nil {
 		return nil, err

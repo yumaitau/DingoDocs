@@ -14,6 +14,7 @@ import (
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/importsexchange/scanner"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
 
@@ -60,6 +61,7 @@ type auditRow struct {
 }
 
 func insertAudit(ctx context.Context, d *app.Deps, a auditRow) error {
+	a.Metadata = audit.ApplyImpersonation(ctx, &a.ActorID, a.Metadata)
 	meta, _ := json.Marshal(a.Metadata)
 	if a.Metadata == nil {
 		meta = []byte("{}")

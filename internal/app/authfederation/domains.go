@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
@@ -216,6 +217,9 @@ func (s *DomainService) audit(ctx context.Context, actor DomainActor, action, do
 
 // AddScimDomain mirrors addScimDomain.
 func (s *DomainService) AddScimDomain(ctx context.Context, actor DomainActor, input string) (ScimDomain, error) {
+	if audit.IsImpersonating(ctx) {
+		return ScimDomain{}, apperr.PermissionDenied("scim_domain:manage", audit.ImpersonationRefusalMessage("change verified SCIM domains"))
+	}
 	domain, err := NormaliseScimDomain(input)
 	if err != nil {
 		return ScimDomain{}, err
@@ -252,6 +256,9 @@ func (s *DomainService) AddScimDomain(ctx context.Context, actor DomainActor, in
 // VerifyScimDomain mirrors verifyScimDomain. The DNS lookup happens before
 // any lock is taken.
 func (s *DomainService) VerifyScimDomain(ctx context.Context, actor DomainActor, input string) (ScimDomain, error) {
+	if audit.IsImpersonating(ctx) {
+		return ScimDomain{}, apperr.PermissionDenied("scim_domain:manage", audit.ImpersonationRefusalMessage("change verified SCIM domains"))
+	}
 	domain, err := NormaliseScimDomain(input)
 	if err != nil {
 		return ScimDomain{}, err
@@ -324,6 +331,9 @@ limit 1`, actor.OrganisationID, domain).Scan(&claimed)
 // RemoveScimDomain mirrors removeScimDomain (no validation of the input
 // beyond trim/lowercase/trailing dot, so malformed legacy rows can go).
 func (s *DomainService) RemoveScimDomain(ctx context.Context, actor DomainActor, input string) error {
+	if audit.IsImpersonating(ctx) {
+		return apperr.PermissionDenied("scim_domain:manage", audit.ImpersonationRefusalMessage("change verified SCIM domains"))
+	}
 	domain := strings.TrimSuffix(strings.ToLower(jsTrim(input)), ".")
 	return s.DB.Tx(ctx, func(ctx context.Context) error {
 		p, err := s.lockPolicy(ctx, actor.OrganisationID)

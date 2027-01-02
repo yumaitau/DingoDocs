@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
 
@@ -29,6 +30,7 @@ type Actor struct {
 	TimeZone         string
 	SessionID        string
 	SessionCreatedAt int64 // unix ms
+	ImpersonatedBy   string
 }
 
 // IsAPIKey reports bearer-key principals.
@@ -36,6 +38,16 @@ func (a Actor) IsAPIKey() bool { return a.APIKeyID != "" }
 
 // IsClient reports client portal roles.
 func (a Actor) IsClient() bool { return IsClientRole(a.Role) }
+
+// RefuseImpersonation enforces the single impersonation boundary across domain
+// handlers and services: authentication changes and lasting credentials for a
+// person or an organisation are refused while impersonating.
+func RefuseImpersonation(ctx context.Context, actor Actor, permission, action string) error {
+	if actor.ImpersonatedBy != "" || audit.IsImpersonating(ctx) {
+		return apperr.PermissionDenied(permission, audit.ImpersonationRefusalMessage(action))
+	}
+	return nil
+}
 
 // Checker runs role lookups against the database.
 type Checker struct{ DB *db.DB }

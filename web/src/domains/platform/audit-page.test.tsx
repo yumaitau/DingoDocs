@@ -101,6 +101,9 @@ describe("audit page", () => {
               actorId: "abcdef12-1111-2222-3333-444444444444",
               actorName: "Alex Morgan",
               actorEmail: "alex@example.test",
+              impersonatedUserId: "99999999-1111-2222-3333-444444444444",
+              impersonatedUserName: "Jordan Lee",
+              impersonatedUserEmail: "jordan@example.test",
               requestId: "req-1234567890",
               createdAtLabel: "28 Dec 2026, 12:00 am AEDT",
             },
@@ -112,6 +115,7 @@ describe("audit page", () => {
     const router = renderAudit("/audit?action=report.published");
     expect(await screen.findByText("Alex Morgan")).toBeInTheDocument();
     expect(screen.getByText("alex@example.test")).toBeInTheDocument();
+    expect(screen.getByText("Acting as Jordan Lee")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
       "1 to 50 of 120 events",
     );

@@ -19,6 +19,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/events"
@@ -96,15 +97,16 @@ func (s *Service) audit(ctx context.Context, a Actor, row auditRow) error {
 		b, _ := json.Marshal(v)
 		return b
 	}
+	actorID := a.UserID
+	metadata := audit.ApplyImpersonationAny(ctx, &actorID, row.Metadata)
 	var actor any
-	if a.UserID != "" {
-		actor = a.UserID
+	if actorID != "" {
+		actor = actorID
 	}
 	var target any
 	if row.TargetID != "" {
 		target = row.TargetID
 	}
-	metadata := row.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}
 	}

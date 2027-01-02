@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/db"
 	"dingodocs/internal/logx"
@@ -640,6 +641,9 @@ func linkSessionValid(res *session.Result, userID string, now time.Time) bool {
 	if res == nil || res.Session.UserID != userID {
 		return false
 	}
+	if res.Session.ImpersonatedBy != nil && *res.Session.ImpersonatedBy != "" {
+		return false
+	}
 	if !res.Session.ExpiresAt.After(now) {
 		return false
 	}
@@ -795,6 +799,18 @@ func (h *handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 	writeBAJSON(w, 200, out)
 }
 
+func refuseIfImpersonating(w http.ResponseWriter, s *session.Result, action string) bool {
+	if s != nil && s.Session.ImpersonatedBy != nil && *s.Session.ImpersonatedBy != "" {
+		writeBAError(w, &baError{
+			Status:  403,
+			Code:    "IMPERSONATION_NOT_ALLOWED",
+			Message: audit.ImpersonationRefusalMessage(action),
+		})
+		return true
+	}
+	return false
+}
+
 // unlinkAccount mirrors POST /unlink-account (freshSessionMiddleware,
 // freshAge default 1 day; allowUnlinkingAll false).
 func (h *handler) unlinkAccount(w http.ResponseWriter, r *http.Request) {
@@ -814,6 +830,9 @@ func (h *handler) unlinkAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	s := h.requireSession(w, r)
 	if s == nil {
+		return
+	}
+	if refuseIfImpersonating(w, s, "unlink an external sign-in account") {
 		return
 	}
 	if h.now().Sub(s.Session.CreatedAt) >= 24*time.Hour {
@@ -888,6 +907,9 @@ func (h *handler) linkSocial(w http.ResponseWriter, r *http.Request) {
 	}
 	s := h.requireSession(w, r)
 	if s == nil {
+		return
+	}
+	if refuseIfImpersonating(w, s, "link an external sign-in account") {
 		return
 	}
 	provider := h.providers.get(r.Context(), providerID)
@@ -1184,6 +1206,9 @@ func (h *handler) getAccessToken(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
+	if refuseIfImpersonating(w, s, "read OAuth tokens") {
+		return
+	}
 	a, be := h.resolveAccount(r.Context(), s.User.ID, sel)
 	if be != nil {
 		writeBAError(w, be)
@@ -1225,6 +1250,9 @@ func (h *handler) refreshToken(w http.ResponseWriter, r *http.Request) {
 	}
 	s := h.tokenSession(w, r)
 	if s == nil {
+		return
+	}
+	if refuseIfImpersonating(w, s, "refresh OAuth tokens") {
 		return
 	}
 	ctx := r.Context()
@@ -1311,6 +1339,9 @@ func (h *handler) accountInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	s := h.tokenSession(w, r)
 	if s == nil {
+		return
+	}
+	if refuseIfImpersonating(w, s, "access external OAuth credentials") {
 		return
 	}
 	ctx := r.Context()

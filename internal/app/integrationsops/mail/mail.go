@@ -255,6 +255,19 @@ func (s *Sender) SendInvitation(ctx context.Context, to, url, organisationName s
 	return s.sendAuthMessage(ctx, to, url, email.PurposeInvitation, subject, text)
 }
 
+// SendAlert delivers a plain-text operational or security alert email (such as
+// notifying other platform administrators of administrative actions). Control
+// characters in the subject are normalised to spaces to prevent header
+// injection.
+func (s *Sender) SendAlert(ctx context.Context, to, subject, text string) error {
+	cleanSubject := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\x00", " ").Replace(subject))
+	if cleanSubject == "" {
+		cleanSubject = "DingoDocs security alert"
+	}
+	cleanText := strings.ReplaceAll(text, "\x00", " ")
+	return s.sendAuthMessage(ctx, to, "", email.Purpose("alert"), cleanSubject, cleanText)
+}
+
 func (s *Sender) sendAuthMessage(ctx context.Context, to, url string, purpose email.Purpose, subject, text string) error {
 	if strings.ContainsAny(to, "\r\n") {
 		return errors.New("recipient address contains a line break")

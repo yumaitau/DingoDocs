@@ -189,11 +189,44 @@ func (e *Engine) updatePassword(ctx context.Context, userID, hash string) error 
 // ---- sessions with database hooks ----
 
 type createSessionOpts struct {
-	dontRemember   bool
-	override       *sessionRow // copies ip/ua/impersonatedBy (createSession override)
-	impersonatedBy *string
-	createdAt      *time.Time
-	expiresAt      *time.Time
+	dontRemember      bool
+	override          *sessionRow // copies ip/ua/impersonatedBy (createSession override)
+	impersonatedBy    *string
+	createdAt         *time.Time
+	expiresAt         *time.Time
+	absoluteExpiresAt *time.Time
+}
+
+func isImpersonatedSession(s *session.Result) bool {
+	return s != nil && s.Session.ImpersonatedBy != nil && *s.Session.ImpersonatedBy != ""
+}
+
+func errImpersonationNotAllowed(action string) *baError {
+	return apiErr(403, "IMPERSONATION_NOT_ALLOWED", audit.ImpersonationRefusalMessage(action))
+}
+
+// replaceSessionOpts builds createSessionOpts for replacing an active session
+// so impersonated_by and both expiry limits are always preserved and never extended.
+func replaceSessionOpts(active session.Session, dontRemember bool, createdAt *time.Time) createSessionOpts {
+	override := sessionFromResult(active)
+	opts := createSessionOpts{
+		dontRemember: dontRemember,
+		override:     &override,
+		createdAt:    createdAt,
+	}
+	if !active.AbsoluteExpiresAt.IsZero() {
+		abs := active.AbsoluteExpiresAt
+		opts.absoluteExpiresAt = &abs
+	}
+	if active.ImpersonatedBy != nil && *active.ImpersonatedBy != "" {
+		opts.dontRemember = true
+		exp := active.ExpiresAt
+		opts.expiresAt = &exp
+		if opts.absoluteExpiresAt == nil || opts.absoluteExpiresAt.After(exp) {
+			opts.absoluteExpiresAt = &exp
+		}
+	}
+	return opts
 }
 
 // createSession mirrors internalAdapter.createSession for an endpoint
@@ -272,6 +305,16 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 	ipPtr, uaPtr := &ip, &ua
 	if o.override != nil {
 		ipPtr, uaPtr, s.ImpersonatedBy = o.override.IPAddress, o.override.UserAgent, o.override.ImpersonatedBy
+		if !o.override.AbsoluteExpiresAt.IsZero() && (o.absoluteExpiresAt == nil || o.absoluteExpiresAt.After(o.override.AbsoluteExpiresAt)) {
+			abs := o.override.AbsoluteExpiresAt
+			o.absoluteExpiresAt = &abs
+		}
+		if o.override.ImpersonatedBy != nil && *o.override.ImpersonatedBy != "" {
+			if !o.override.ExpiresAt.IsZero() && (o.expiresAt == nil || o.expiresAt.After(o.override.ExpiresAt)) {
+				exp := o.override.ExpiresAt
+				o.expiresAt = &exp
+			}
+		}
 	}
 	if o.impersonatedBy != nil {
 		s.ImpersonatedBy = o.impersonatedBy
@@ -279,9 +322,28 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 	if o.expiresAt != nil {
 		s.ExpiresAt = *o.expiresAt
 	}
+	if s.ImpersonatedBy != nil && *s.ImpersonatedBy != "" {
+		maxExp := now.Add(time.Hour)
+		if s.ExpiresAt.After(maxExp) {
+			s.ExpiresAt = maxExp
+		}
+		if o.absoluteExpiresAt != nil && s.ExpiresAt.After(*o.absoluteExpiresAt) {
+			s.ExpiresAt = *o.absoluteExpiresAt
+		}
+		if o.absoluteExpiresAt == nil || o.absoluteExpiresAt.After(s.ExpiresAt) {
+			abs := s.ExpiresAt
+			o.absoluteExpiresAt = &abs
+		}
+	}
 	s.IPAddress, s.UserAgent = ipPtr, uaPtr
-	err = e.q(ctx).QueryRow(ctx, `insert into sessions (user_id, token, expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at)
+	if o.absoluteExpiresAt != nil {
+		s.AbsoluteExpiresAt = *o.absoluteExpiresAt
+		err = e.q(ctx).QueryRow(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`, userID, s.Token, s.ExpiresAt, s.AbsoluteExpiresAt, s.IPAddress, s.UserAgent, s.ImpersonatedBy, now).Scan(&s.ID)
+	} else {
+		err = e.q(ctx).QueryRow(ctx, `insert into sessions (user_id, token, expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $7) returning id`, userID, s.Token, s.ExpiresAt, s.IPAddress, s.UserAgent, s.ImpersonatedBy, now).Scan(&s.ID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -308,8 +370,18 @@ func (e *Engine) auditSession(ctx context.Context, r *http.Request, action strin
 	if s.UserAgent != nil {
 		meta.UserAgent = *s.UserAgent
 	}
+	actorID := s.UserID
+	var metadata map[string]any
+	if s.ImpersonatedBy != nil && *s.ImpersonatedBy != "" {
+		actorID = *s.ImpersonatedBy
+		metadata = map[string]any{
+			"impersonated":       true,
+			"impersonatedBy":     *s.ImpersonatedBy,
+			"impersonatedUserId": s.UserID,
+		}
+	}
 	_ = e.d.Audit.RecordAuthentication(ctx, meta, s.UserID, audit.Event{
-		ActorID: s.UserID, Action: action, TargetType: "session", TargetID: s.ID,
+		ActorID: actorID, Action: action, TargetType: "session", TargetID: s.ID, Metadata: metadata,
 	})
 }
 
@@ -350,15 +422,15 @@ func (e *Engine) deleteSession(ctx context.Context, r *http.Request, token strin
 }
 
 func (e *Engine) deleteUserSessions(ctx context.Context, r *http.Request, userID string) error {
-	return e.deleteSessionsWhere(ctx, r, `user_id = $1`, userID)
+	return e.deleteSessionsWhere(ctx, r, `user_id = $1 or lower(impersonated_by) = lower($1::text)`, userID)
 }
 
-// deleteUserSessionsTx deletes a user's sessions on the caller's transaction
-// without issuing side-effect audit queries on DB.System() while the
-// transaction holds a pool connection. Callers must emit session-ended audits
-// after the transaction commits.
+// deleteUserSessionsTx deletes a user's sessions (including any impersonation
+// sessions started by that user) on the caller's transaction without issuing
+// side-effect audit queries on DB.System() while the transaction holds a pool
+// connection. Callers must emit session-ended audits after the transaction commits.
 func (e *Engine) deleteUserSessionsTx(ctx context.Context, userID string) ([]sessionRow, error) {
-	rows, err := e.q(ctx).Query(ctx, `delete from sessions where user_id = $1 returning `+sessionColumns, userID)
+	rows, err := e.q(ctx).Query(ctx, `delete from sessions where user_id = $1 or lower(impersonated_by) = lower($1::text) returning `+sessionColumns, userID)
 	if err != nil {
 		return nil, err
 	}

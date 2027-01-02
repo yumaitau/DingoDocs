@@ -206,3 +206,28 @@ func TestSendInvitationIncludesOrganisationNameAndRejectsHeaderInjection(t *test
 		t.Fatalf("control-only org subject = %q, want %q", got.Subject, email.Subjects[email.PurposeInvitation])
 	}
 }
+
+func TestSendAlertSanitisesSubjectAndRejectsBadRecipient(t *testing.T) {
+	var got Message
+	s := &Sender{Getenv: envOf(map[string]string{"NODE_ENV": "production", "EMAIL_PROVIDER": "smtp"})}
+	s.SendSMTP = func(_ context.Context, m Message) error { got = m; return nil }
+
+	if err := s.SendAlert(context.Background(), "admin2@example.net", "Admin alert\r\nInjected", "Details\x00here"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(got.Subject, "\r\n\x00") || !strings.Contains(got.Subject, "Admin alert") {
+		t.Fatalf("unexpected alert subject: %q", got.Subject)
+	}
+	if strings.ContainsRune(got.Text, 0) {
+		t.Fatalf("null byte remained in alert body: %q", got.Text)
+	}
+	if err := s.SendAlert(context.Background(), "admin2@example.net", "\r\n\x00 ", "Body"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Subject != "DingoDocs security alert" {
+		t.Fatalf("fallback subject = %q, want DingoDocs security alert", got.Subject)
+	}
+	if err := s.SendAlert(context.Background(), "bad@example.net\r\nBcc: evil@example.net", "Alert", "Body"); err == nil {
+		t.Fatal("expected line-break recipient rejection")
+	}
+}

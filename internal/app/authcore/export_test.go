@@ -30,3 +30,29 @@ func EmailVerificationTokenForTests(secret, email string) string {
 	t, _ := createEmailVerificationToken(secret, email, "", time.Hour, time.Now())
 	return t
 }
+
+// WaitAdminNotificationsForTests waits until all asynchronous platform-admin
+// notification goroutines launched by the engine for d have finished.
+func WaitAdminNotificationsForTests(d *app.Deps) {
+	if e := engineFor(d); e != nil {
+		e.waitAdminNotifications()
+	}
+}
+
+// SetAdminNotifyOptionsForTests overrides the concurrency limit and timeouts
+// used by asynchronous platform-administrator notifications.
+func SetAdminNotifyOptionsForTests(d *app.Deps, maxInflight int, overallTimeout, emailTimeout time.Duration) {
+	if e := engineFor(d); e != nil {
+		e.notifyMu.Lock()
+		defer e.notifyMu.Unlock()
+		if maxInflight > 0 {
+			e.notifySem = make(chan struct{}, maxInflight)
+		}
+		if overallTimeout > 0 {
+			e.notifyTimeout = overallTimeout
+		}
+		if emailTimeout > 0 {
+			e.notifyEmailTimeout = emailTimeout
+		}
+	}
+}

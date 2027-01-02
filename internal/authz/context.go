@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/db"
 )
@@ -119,6 +120,12 @@ func (res *Resolver) Session(w http.ResponseWriter, r *http.Request) (*session.R
 	if err != nil {
 		return nil, err
 	}
+	if result != nil && result.Session.ImpersonatedBy != nil && *result.Session.ImpersonatedBy != "" {
+		audit.SetImpersonation(r.Context(), audit.Impersonation{
+			ImpersonatedBy:     *result.Session.ImpersonatedBy,
+			ImpersonatedUserID: result.User.ID,
+		})
+	}
 	if cached != nil {
 		cached.mu.Lock()
 		if !cached.done {
@@ -136,10 +143,12 @@ type sessionCache struct {
 	result *session.Result
 }
 
-// CacheMiddleware enables per-request session memoisation (React cache()).
+// CacheMiddleware enables per-request session memoisation (React cache())
+// and ensures an audit impersonation holder is attached to the request context.
 func CacheMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, &sessionCache{})))
+		ctx := audit.EnsureContext(r.Context())
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionKey{}, &sessionCache{})))
 	})
 }
 
@@ -194,10 +203,15 @@ func (res *Resolver) OrganisationContext(w http.ResponseWriter, r *http.Request)
 			return Actor{}, apperr.MFARequired()
 		}
 	}
+	impersonatedBy := ""
+	if s.Session.ImpersonatedBy != nil {
+		impersonatedBy = *s.Session.ImpersonatedBy
+	}
 	return Actor{
 		OrganisationID: org.OrganisationID, UserID: s.User.ID, Role: org.Role,
 		OrganisationSlug: org.Slug, OrganisationName: org.Name, TimeZone: org.TimeZone,
 		SessionID: s.Session.ID, SessionCreatedAt: s.Session.CreatedAt.UnixMilli(),
+		ImpersonatedBy: impersonatedBy,
 	}, nil
 }
 

@@ -49,7 +49,7 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 	}
 	admins := map[string]bool{}
 	for _, id := range strings.Split(d.Config.Get("BETTER_AUTH_ADMIN_USER_IDS"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
 			admins[id] = true
 		}
 	}
@@ -77,6 +77,9 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 		isPasswordCompromised:    passwordCheck,
 		providers:                providers,
 		endSession:               newEndSessionResolver(httpClient),
+		notifySem:                make(chan struct{}, maxAdminNotifyInflight),
+		notifyTimeout:            defaultAdminNotifyTimeout,
+		notifyEmailTimeout:       defaultAdminEmailTimeout,
 	}
 	e.registerEndpoints()
 	return e, nil

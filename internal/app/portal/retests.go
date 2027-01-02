@@ -910,6 +910,9 @@ func scanGrant(row interface{ Scan(...any) error }) (Grant, error) {
 
 // GrantAccess mirrors grantPortalAccess.
 func (s *Service) GrantAccess(ctx context.Context, a Actor, engagementID, contactID, accessLevel string) (Grant, error) {
+	if err := authz.RefuseImpersonation(ctx, authz.Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ImpersonatedBy: a.ImpersonatedBy}, "portal:grant_access", "grant client portal access"); err != nil {
+		return Grant{}, err
+	}
 	var g Grant
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)

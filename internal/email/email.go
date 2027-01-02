@@ -49,8 +49,26 @@ func SendInvitation(ctx context.Context, s Sender, to, url, organisationName str
 	return s.SendAuthentication(ctx, to, url, PurposeInvitation)
 }
 
+// AlertSender is optionally implemented by Sender implementations to send
+// plain-text operational or security notifications (for example, alerting
+// other platform administrators of administrative actions).
+type AlertSender interface {
+	SendAlert(ctx context.Context, to, subject, text string) error
+}
+
+// SendAlert delivers a plain-text security/operational alert when the sender
+// supports AlertSender. Senders that only implement SendAuthentication are a
+// no-op here so existing stubs keep working.
+func SendAlert(ctx context.Context, s Sender, to, subject, text string) error {
+	if as, ok := s.(AlertSender); ok {
+		return as.SendAlert(ctx, to, subject, text)
+	}
+	return nil
+}
+
 // Noop drops mail (until integrations-ops wires the real sender).
 type Noop struct{}
 
 func (Noop) SendAuthentication(context.Context, string, string, Purpose) error { return nil }
 func (Noop) SendInvitation(context.Context, string, string, string) error      { return nil }
+func (Noop) SendAlert(context.Context, string, string, string) error           { return nil }

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
 
@@ -11,6 +12,12 @@ import (
 // RevokeMemberPortalAccess records each removed grant in the caller's membership
 // transaction. SCIM has no human actor.
 func RevokeMemberPortalAccess(ctx context.Context, q db.Querier, organisationID, userID, actorID string) error {
+	impJSON := []byte("{}")
+	if actorID != "" {
+		if impMeta := ApplyImpersonation(ctx, &actorID, nil); impMeta != nil {
+			impJSON, _ = json.Marshal(impMeta)
+		}
+	}
 	_, err := q.Exec(ctx, `with revoked as (
   delete from engagement_contacts ec using client_contacts cc
   where ec.organisation_id = $1 and cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id and cc.user_id = $2
@@ -20,7 +27,8 @@ insert into audit_events (organisation_id, actor_id, action, target_type, target
 select organisation_id, nullif($3, '')::uuid, 'portal.access_revoked', 'engagement', engagement_id::text,
        jsonb_build_object('contactId', contact_id, 'portalUserId', user_id, 'accessLevel', access_level)
        || case when $3 = '' then '{"source":"scim"}'::jsonb else '{}'::jsonb end
-from revoked`, organisationID, userID, actorID)
+       || $4::jsonb
+from revoked`, organisationID, userID, actorID, impJSON)
 	return err
 }
 
@@ -40,10 +48,14 @@ func EngagementEvents(ctx context.Context, q db.Querier, organisationID, engagem
 	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
 		return []EngagementEvent{}, nil
 	}
-	rows, err := q.Query(ctx, `select a.id, a.created_at, a.action, a.target_type, u.name,
+	rows, err := q.Query(ctx, `select a.id, a.created_at, a.action, a.target_type,
+  case when imp_u.id is not null and u.name is not null then u.name || ' (acting as ' || coalesce(nullif(imp_u.name, ''), imp_u.email) || ')'
+       when imp_u.id is not null then 'Platform admin (acting as ' || coalesce(nullif(imp_u.name, ''), imp_u.email) || ')'
+       else u.name end,
   case when reader.id is not null then 'Portal account · ' || reader.name || ' (' || reader.email || ')' || coalesce(' · ' || replace(a.metadata->>'accessLevel','_',' '),'')
        when cc.id is not null then 'Contact · ' || cc.email end
 from audit_events a left join users u on u.id = a.actor_id
+left join users imp_u on imp_u.id::text = a.metadata->>'impersonatedUserId'
 left join client_contacts cc on a.action in ('portal.access_granted','portal.access_revoked')
   and a.target_type = 'engagement' and a.target_id = $2::uuid::text and cc.organisation_id = a.organisation_id
   and cc.id::text = a.metadata->>'contactId'

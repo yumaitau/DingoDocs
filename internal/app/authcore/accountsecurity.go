@@ -229,6 +229,9 @@ order by u.name asc, u.id asc`, organisationID)
 
 // CreateSecureInvitation mirrors createSecureInvitation; returns the id.
 func (s *AccountSecurity) CreateSecureInvitation(ctx context.Context, a authz.Actor, emailAddr, role string) (string, error) {
+	if err := authz.RefuseImpersonation(ctx, a, "invitation:create", "create organisation invitations"); err != nil {
+		return "", err
+	}
 	emailAddr = strings.ToLower(strings.TrimSpace(emailAddr))
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -698,6 +701,11 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 		if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
 			return apperr.Domain("Cannot change a more privileged member")
 		}
+		if !authz.RoleGrantsNoNewAccess(authz.Role(memberRole), authz.Role(role)) {
+			if err := authz.RefuseImpersonation(ctx, a, "member:promote", "raise a member's role"); err != nil {
+				return err
+			}
+		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
 			others, err := s.otherActiveOwners(ctx, a.OrganisationID, userID)
 			if err != nil {
@@ -707,10 +715,37 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 				return apperr.Domain("Cannot demote the last organisation owner")
 			}
 		}
-		if err := q.QueryRow(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3 returning role`, memberID, role, a.OrganisationID).Scan(&updated); err != nil {
-			return err
-		}
 		meta := map[string]any{"from": memberRole, "to": role}
+		if memberRole != role {
+			revokedAt := time.Now()
+			if err := q.QueryRow(ctx, `update organisation_members set role = $2, sessions_revoked_at = $3 where id = $1 and organisation_id = $4 returning role`, memberID, role, revokedAt, a.OrganisationID).Scan(&updated); err != nil {
+				return err
+			}
+			var hasOtherOrg bool
+			if err := q.QueryRow(ctx, `select exists (
+  select 1 from organisation_members om join organisations oo on oo.id = om.organisation_id
+  where om.user_id = $1 and om.organisation_id <> $2 and om.deleted_at is null and oo.deleted_at is null
+)`, userID, a.OrganisationID).Scan(&hasOtherOrg); err != nil {
+				return err
+			}
+			if !hasOtherOrg {
+				res, err := q.Exec(ctx, `delete from sessions where user_id = $1 or lower(impersonated_by) = lower($1::text)`, userID)
+				if err != nil {
+					return err
+				}
+				meta["sessionsEnded"] = res.RowsAffected()
+			} else {
+				var count int
+				if err := q.QueryRow(ctx, `select count(*)::int from sessions where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires_at > $2`, userID, revokedAt).Scan(&count); err != nil {
+					return err
+				}
+				meta["sessionsRevoked"] = count
+			}
+		} else {
+			if err := q.QueryRow(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3 returning role`, memberID, role, a.OrganisationID).Scan(&updated); err != nil {
+				return err
+			}
+		}
 		if role == string(authz.ReadOnly) {
 			eng, err := q.Exec(ctx, `update engagement_members set role = 'read_only' where organisation_id = $1 and user_id = $2 and deleted_at is null and role <> 'read_only'`, a.OrganisationID, userID)
 			if err != nil {

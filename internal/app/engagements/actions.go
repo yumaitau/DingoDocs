@@ -15,6 +15,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
@@ -389,15 +390,20 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 // Contact grants belong to the account that received them. The caller holds
 // the contact row lock and has not changed its linked account yet.
 func revokeContactAccess(ctx context.Context, q db.Querier, actor authz.Actor, contactID string) error {
+	actorID := actor.UserID
+	impJSON := []byte("{}")
+	if impMeta := audit.ApplyImpersonation(ctx, &actorID, nil); impMeta != nil {
+		impJSON, _ = json.Marshal(impMeta)
+	}
 	_, err := q.Exec(ctx, `with revoked as (
   delete from engagement_contacts where organisation_id = $1 and contact_id = $2
   returning engagement_id, contact_id, access_level
 )
 insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
 select cc.organisation_id, $3, 'portal.access_revoked', 'engagement', r.engagement_id::text,
-       jsonb_build_object('contactId', cc.id, 'portalUserId', cc.user_id, 'accessLevel', r.access_level)
+       jsonb_build_object('contactId', cc.id, 'portalUserId', cc.user_id, 'accessLevel', r.access_level) || $4::jsonb
 from revoked r join client_contacts cc on cc.id = r.contact_id and cc.organisation_id = $1`,
-		actor.OrganisationID, contactID, actor.UserID)
+		actor.OrganisationID, contactID, actorID, impJSON)
 	return err
 }
 

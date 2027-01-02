@@ -13,9 +13,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/httpx"
 	"dingodocs/internal/logx"
@@ -51,6 +53,13 @@ type Engine struct {
 	// isPasswordCompromised is the HIBP check (injectable for tests).
 	isPasswordCompromised func(ctx context.Context, password string) (bool, error)
 
+	// Asynchronous platform-administrator notification controls.
+	notifyMu           sync.RWMutex
+	notifySem          chan struct{}
+	notifyWG           sync.WaitGroup
+	notifyTimeout      time.Duration
+	notifyEmailTimeout time.Duration
+
 	endpoints []*endpoint
 }
 
@@ -81,6 +90,14 @@ type rc struct {
 
 	sessionLoaded bool
 	session       *session.Result
+
+	afterResponse []func()
+}
+
+func (c *rc) after(fn func()) {
+	if fn != nil {
+		c.afterResponse = append(c.afterResponse, fn)
+	}
 }
 
 // ---- response header buffer used for session.Store cookie writes ----
@@ -197,6 +214,12 @@ func (c *rc) currentSession() (*session.Result, error) {
 	res, err := c.e.d.Sessions.Get(c.ctx, c.sink(), c.r, session.Options{})
 	if err != nil {
 		return nil, err
+	}
+	if res != nil && res.Session.ImpersonatedBy != nil && *res.Session.ImpersonatedBy != "" {
+		audit.SetImpersonation(c.ctx, audit.Impersonation{
+			ImpersonatedBy:     *res.Session.ImpersonatedBy,
+			ImpersonatedUserID: res.User.ID,
+		})
 	}
 	c.sessionLoaded, c.session = true, res
 	return res, nil
@@ -338,9 +361,22 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		e.servePost(w, r)
 	default:
-		status, h, body := e.route(r, nil)
+		status, h, body, after := e.route(r, nil)
 		WithStandardRetryAfter(status, h)
 		writeResponse(w, status, h, body)
+		runAfterResponse(w, after)
+	}
+}
+
+func runAfterResponse(w http.ResponseWriter, after []func()) {
+	if len(after) == 0 {
+		return
+	}
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	for _, fn := range after {
+		fn()
 	}
 }
 
@@ -379,8 +415,12 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	identifier := idr.Value
+	identHash := ""
+	attemptID := ""
 	if identifier != "" {
-		locked, err := e.isLocked(ctx, identifier)
+		identHash = sha256Hex(identifier)
+		var locked bool
+		attemptID, locked, err = e.claimLoginAttempt(ctx, identHash, nullableString(httpx.ClientIP(r)))
 		if err != nil {
 			e.internalError(w, r, err)
 			return
@@ -402,16 +442,23 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 			mfaUserID = res.User.ID
 		}
 	}
-	status, h, body := e.route(r, raw)
+	status, h, body, after := e.route(r, raw)
 	WithStandardRetryAfter(status, h)
 	if identifier != "" {
 		succeeded := status < 400
 		credentialFailure := status == 400 || status == 401
-		if succeeded || credentialFailure {
-			// login_attempts has no RLS (system path).
-			if _, err := e.d.DB.System().Exec(ctx, `insert into login_attempts (identifier, ip_address, succeeded) values ($1, $2, $3)`,
-				sha256Hex(identifier), nullableString(httpx.ClientIP(r)), succeeded); err != nil {
-				logx.Error("auth.login_attempt.failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
+		if attemptID != "" {
+			if succeeded {
+				if _, err := e.d.DB.System().Exec(ctx, `update login_attempts set succeeded = true, occurred_at = greatest(occurred_at, $2) where id = $1`, attemptID, e.now()); err != nil {
+					logx.Error("auth.login_attempt.failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
+				}
+			} else if !credentialFailure {
+				// Non-credential rejections (CSRF/origin, IP rate limit, email
+				// not verified after valid password, banned/disabled, 5xx) did
+				// not fail password verification and must not consume a lockout slot.
+				if _, err := e.d.DB.System().Exec(ctx, `delete from login_attempts where id = $1`, attemptID); err != nil {
+					logx.Error("auth.login_attempt.failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
+				}
 			}
 		}
 		action := "authentication.rejected"
@@ -430,6 +477,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		e.auditAuthentication(ctx, r, "authentication.mfa."+last, "", mfaUserID, status)
 	}
 	writeResponse(w, status, h, body)
+	runAfterResponse(w, after)
 }
 
 // authBodyLimit bounds /api/auth POST bodies. route.ts set no cap of its
@@ -458,26 +506,49 @@ func (e *Engine) internalError(w http.ResponseWriter, r *http.Request, err error
 	w.WriteHeader(http.StatusInternalServerError)
 }
 
-func (e *Engine) isLocked(ctx context.Context, identifier string) (bool, error) {
-	rows, err := e.d.DB.System().Query(ctx, `select succeeded from login_attempts
+// claimLoginAttempt serialises lockout checks per identifier in a single
+// database transaction and inserts the pending failure row BEFORE password
+// verification runs, so concurrent attempts cannot race past the 5-attempt cap.
+func (e *Engine) claimLoginAttempt(ctx context.Context, identHash string, ip any) (string, bool, error) {
+	now := e.now()
+	var attemptID string
+	var locked bool
+	err := e.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := e.d.DB.Q(ctx)
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('login-lockout:' || $1, 0))`, identHash); err != nil {
+			return err
+		}
+		rows, err := q.Query(ctx, `select succeeded from login_attempts
 where identifier = $1 and occurred_at >= $2
-order by occurred_at desc, id desc limit $3`, sha256Hex(identifier), e.now().Add(-lockoutWindow), maximumFailures)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	n := 0
-	for rows.Next() {
-		var ok bool
-		if err := rows.Scan(&ok); err != nil {
-			return false, err
+order by occurred_at desc, id desc limit $3`, identHash, now.Add(-lockoutWindow), maximumFailures)
+		if err != nil {
+			return err
 		}
-		if ok {
-			return false, nil
+		consecutiveFailures := 0
+		for rows.Next() {
+			var ok bool
+			if err := rows.Scan(&ok); err != nil {
+				rows.Close()
+				return err
+			}
+			if ok {
+				break
+			}
+			consecutiveFailures++
 		}
-		n++
-	}
-	return n == maximumFailures, rows.Err()
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if consecutiveFailures >= maximumFailures {
+			locked = true
+			return nil
+		}
+		return q.QueryRow(ctx, `insert into login_attempts (identifier, ip_address, succeeded, occurred_at) values ($1, $2, false, $3) returning id::text`,
+			identHash, ip, now).Scan(&attemptID)
+	})
+	return attemptID, locked, err
 }
 
 func nullableString(s string) any {
@@ -489,26 +560,26 @@ func nullableString(s string) any {
 
 // route runs the Better Auth router for r: rate limit, route lookup, body
 // parsing, origin check, before hooks, endpoint and after hooks. It returns
-// the buffered response.
-func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
+// the buffered response and any post-response hooks queued on success.
+func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte, []func()) {
 	h := http.Header{"Cache-Control": {"no-store"}}
 	full := r.URL.Path
 	if !strings.HasPrefix(full, "/api/auth/") {
-		return 404, h, nil
+		return 404, h, nil, nil
 	}
 	path := strings.TrimPrefix(full, "/api/auth")
 	if path == "" || strings.Contains(path, "//") {
-		return 404, h, nil
+		return 404, h, nil, nil
 	}
 	// onRequest: rate limit (normalised path without trailing slash).
 	if ok, retry := e.rateLimit(r, path); !ok {
 		h.Set("Content-Type", "application/json")
 		h.Set("X-Retry-After", strconv.Itoa(retry))
-		return 429, h, []byte(`{"message":"Too many requests. Please try again later."}`)
+		return 429, h, []byte(`{"message":"Too many requests. Please try again later."}`), nil
 	}
 	ep, params, ok := e.find(r.Method, path)
 	if !ok || strings.HasSuffix(path, "/") != strings.HasSuffix(ep.path, "/") {
-		return 404, h, nil
+		return 404, h, nil, nil
 	}
 	c := &rc{e: e, w: nil, r: r, ctx: r.Context(), path: ep.path, params: params, query: r.URL.Query(), rawBody: raw, headers: h, status: 200}
 	value, err := e.run(c, ep)
@@ -519,7 +590,7 @@ func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
 				c.headers.Set(k, v)
 			}
 			if be.noBody {
-				return be.Status, c.headers, nil
+				return be.Status, c.headers, nil, nil
 			}
 			rec := &bufferWriter{h: http.Header{}}
 			be.write(rec)
@@ -528,10 +599,10 @@ func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
 					c.headers.Add(k, v)
 				}
 			}
-			return be.Status, c.headers, rec.buf.Bytes()
+			return be.Status, c.headers, rec.buf.Bytes(), nil
 		}
 		logx.Error("auth.endpoint.error", map[string]any{"path": ep.path, "requestId": httpx.RequestID(r), "errorType": fmt.Sprintf("%T", err)})
-		return 500, http.Header{"Cache-Control": {"no-store"}}, nil
+		return 500, http.Header{"Cache-Control": {"no-store"}}, nil, nil
 	}
 	if v, ok := value.(rawResponse); ok {
 		for k, vs := range v.header {
@@ -539,11 +610,11 @@ func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
 				c.headers.Add(k, x)
 			}
 		}
-		return v.status, c.headers, v.body
+		return v.status, c.headers, v.body, c.afterResponse
 	}
 	body, _ := json.Marshal(value)
 	c.headers.Set("Content-Type", "application/json")
-	return c.status, c.headers, body
+	return c.status, c.headers, body, c.afterResponse
 }
 
 // rawResponse lets an endpoint return a non-JSON response (the /error page).

@@ -158,6 +158,33 @@ func CanGrantRole(actor, target Role) bool {
 	return okA && okT && tr >= ar
 }
 
+// RoleGrantsNoNewAccess reports whether changing an organisation member from
+// from to to stays within the member's existing access (no higher rank, no new
+// permissions, and no switch between staff and client surfaces).
+func RoleGrantsNoNewAccess(from, to Role) bool {
+	fr, okF := RoleRank[from]
+	tr, okT := RoleRank[to]
+	if !okF || !okT {
+		return false
+	}
+	if from == to {
+		return true
+	}
+	if tr < fr {
+		return false
+	}
+	if IsClientRole(string(from)) != IsClientRole(string(to)) {
+		return false
+	}
+	fromPerms := Matrix[from]
+	for _, p := range Matrix[to] {
+		if !slices.Contains(fromPerms, p) {
+			return false
+		}
+	}
+	return true
+}
+
 // GrantableRoles mirrors grantableRoles.
 func GrantableRoles(actor Role) []Role {
 	var out []Role

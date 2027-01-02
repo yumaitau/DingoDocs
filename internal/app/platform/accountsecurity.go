@@ -28,7 +28,7 @@ import (
 // audit_events have no RLS, so these run on the system path like the TS.
 
 // SecurityActor mirrors SecurityActor.
-type SecurityActor struct{ OrganisationID, UserID string }
+type SecurityActor struct{ OrganisationID, UserID, ImpersonatedBy string }
 
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
@@ -52,6 +52,7 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 // plain insert (no request metadata, no redaction, no SIEM forwarding,
 // unlike recordAudit). Runs on Q(ctx) so it commits with the caller.
 func (h *handler) auditDirect(ctx context.Context, e audit.Event) error {
+	e.Metadata = audit.ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
 	metadata := e.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -192,6 +193,9 @@ order by u.name asc, u.id asc`, organisationID)
 
 // CreateSecureInvitation mirrors createSecureInvitation.
 func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActor, emailAddress, role string) (string, error) {
+	if err := authz.RefuseImpersonation(ctx, authz.Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ImpersonatedBy: actor.ImpersonatedBy}, "invitation:create", "create organisation invitations"); err != nil {
+		return "", err
+	}
 	addr := strings.ToLower(strings.TrimSpace(emailAddress))
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -553,6 +557,11 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for u
 		if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
 			return apperr.Domain("Cannot change a more privileged member")
 		}
+		if !authz.RoleGrantsNoNewAccess(authz.Role(memberRole), authz.Role(role)) {
+			if err := authz.RefuseImpersonation(ctx, authz.Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ImpersonatedBy: actor.ImpersonatedBy}, "member:promote", "raise a member's role"); err != nil {
+				return err
+			}
+		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
 			rows, err := q.Query(ctx, `select m.id from organisation_members m
 join users u on u.id = m.user_id
@@ -574,10 +583,37 @@ order by m.id asc for update of m`, actor.OrganisationID, userID)
 				return apperr.Domain("Cannot demote the last organisation owner")
 			}
 		}
-		if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, memberID, role, actor.OrganisationID); err != nil {
-			return err
-		}
 		meta := map[string]any{"from": memberRole, "to": role}
+		if memberRole != role {
+			revokedAt := time.Now()
+			if _, err := q.Exec(ctx, `update organisation_members set role = $2, sessions_revoked_at = $3 where id = $1 and organisation_id = $4`, memberID, role, revokedAt, actor.OrganisationID); err != nil {
+				return err
+			}
+			var hasOtherOrg bool
+			if err := q.QueryRow(ctx, `select exists (
+  select 1 from organisation_members om join organisations oo on oo.id = om.organisation_id
+  where om.user_id = $1 and om.organisation_id <> $2 and om.deleted_at is null and oo.deleted_at is null
+)`, userID, actor.OrganisationID).Scan(&hasOtherOrg); err != nil {
+				return err
+			}
+			if !hasOtherOrg {
+				res, err := q.Exec(ctx, `delete from sessions where user_id = $1 or lower(impersonated_by) = lower($1::text)`, userID)
+				if err != nil {
+					return err
+				}
+				meta["sessionsEnded"] = res.RowsAffected()
+			} else {
+				var count int
+				if err := q.QueryRow(ctx, `select count(*)::int from sessions where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires_at > $2`, userID, revokedAt).Scan(&count); err != nil {
+					return err
+				}
+				meta["sessionsRevoked"] = count
+			}
+		} else {
+			if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, memberID, role, actor.OrganisationID); err != nil {
+				return err
+			}
+		}
 		if role == string(authz.ReadOnly) {
 			eng, err := q.Exec(ctx, `update engagement_members set role = 'read_only' where organisation_id = $1 and user_id = $2 and deleted_at is null and role <> 'read_only'`, actor.OrganisationID, userID)
 			if err != nil {

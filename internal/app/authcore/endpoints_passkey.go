@@ -113,6 +113,9 @@ func (e *Engine) passkeyRegisterOptions(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("register a passkey")
+	}
 	name := s.User.Email
 	if name == "" {
 		name = s.User.ID
@@ -272,6 +275,9 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 	s, err := c.requireFreshSession()
 	if err != nil {
 		return nil, err
+	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("register a passkey")
 	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
@@ -448,6 +454,9 @@ func (e *Engine) ownedPasskey(c *rc, forbidden func() *baError) (*passkeyRow, er
 	if err != nil {
 		return nil, err
 	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("manage passkeys")
+	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
 	}
@@ -482,12 +491,33 @@ func (e *Engine) ownedPasskey(c *rc, forbidden func() *baError) (*passkeyRow, er
 }
 
 func (e *Engine) passkeyDelete(c *rc) (any, error) {
+	s, err := c.requireSession()
+	if err != nil {
+		return nil, err
+	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("manage passkeys")
+	}
 	p, err := e.ownedPasskey(c, nil)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `delete from passkeys where id = $1 and user_id = $2`, p.ID, p.UserID); err != nil {
+	var otherDeleted []sessionRow
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if _, err := e.q(ctx).Exec(ctx, `delete from passkeys where id = $1 and user_id = $2`, p.ID, p.UserID); err != nil {
+			return err
+		}
+		rows, err := e.q(ctx).Query(ctx, `delete from sessions where (user_id = $1 or lower(impersonated_by) = lower($1::text)) and token <> $2 returning `+sessionColumns, p.UserID, s.Session.Token)
+		if err != nil {
+			return err
+		}
+		otherDeleted, err = scanSessions(rows)
+		return err
+	}); err != nil {
 		return nil, err
+	}
+	for _, ds := range otherDeleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", ds)
 	}
 	return statusResponse{true}, nil
 }

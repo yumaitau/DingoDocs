@@ -248,6 +248,44 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 			maxAge = maxAge*10 + int(ch-'0')
 		}
 	}
+	_ = maxAge
+
+	// Impersonation sessions must never slide/extend even when dont_remember is absent,
+	// and must stop working immediately if the impersonator becomes banned or disabled.
+	var adminID string
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified, role) values ('Imp Admin', $1, true, 'admin') returning id`,
+		"imp-admin-"+GenerateID(8)+"@example.invalid").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from users where id = $1`, adminID) })
+	impTok := GenerateID(32)
+	impExp := time.Now().Add(45 * time.Minute).Truncate(time.Second)
+	if _, err := pool.Exec(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, impersonated_by)
+values ($1, $2, $3, $3, $4)`, userID, impTok, impExp, adminID); err != nil {
+		t.Fatal(err)
+	}
+	impCookie := SignCookieValue(impTok, f.Secret)
+	impReq := httptest.NewRequest("GET", "/api/auth/get-session", nil)
+	impReq.Header.Set("Cookie", store.Names.SessionToken+"="+impCookie)
+	impRec := httptest.NewRecorder()
+	got, err = store.Get(ctx, impRec, impReq, Options{})
+	if err != nil || got == nil {
+		t.Fatalf("impersonation session not found: %v", err)
+	}
+	if impRec.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("impersonation session must not refresh cookie: %q", impRec.Header().Get("Set-Cookie"))
+	}
+	if got.Session.ExpiresAt.After(impExp.Add(time.Second)) {
+		t.Fatalf("impersonation session extended from %v to %v", impExp, got.Session.ExpiresAt)
+	}
+	if _, err := pool.Exec(ctx, `update users set banned = true where id = $1`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	impRec = httptest.NewRecorder()
+	got, err = store.Get(ctx, impRec, impReq, Options{})
+	if err != nil || got != nil {
+		t.Fatalf("impersonation session remained valid after impersonator was banned: got=%+v err=%v", got, err)
+	}
 	if maxAge < 2500 || maxAge > 2705 {
 		t.Fatalf("expected capped Max-Age near 2700s, got %d (%q)", maxAge, sc)
 	}

@@ -22,6 +22,9 @@ type AuditData = {
     actorId: string | null;
     actorName?: string | null;
     actorEmail?: string | null;
+    impersonatedUserId?: string | null;
+    impersonatedUserName?: string | null;
+    impersonatedUserEmail?: string | null;
     requestId: string | null;
     createdAtLabel: string;
   }>;
@@ -203,6 +206,16 @@ export default function AuditPage() {
                         {row.actorId?.slice(0, 8) || "system"}
                       </span>
                     )}
+                    {row.impersonatedUserName ||
+                    row.impersonatedUserEmail ||
+                    row.impersonatedUserId ? (
+                      <p className="mt-0.5 text-[11px] text-amber-800">
+                        Acting as{" "}
+                        {row.impersonatedUserName ||
+                          row.impersonatedUserEmail ||
+                          row.impersonatedUserId?.slice(0, 8)}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-2 py-3 xl:px-4 text-xs text-slate-500">
                     {row.createdAtLabel}

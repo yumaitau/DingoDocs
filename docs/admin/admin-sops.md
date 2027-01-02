@@ -46,7 +46,8 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 ### Verification
 
 - Unauthenticated sign-up via `/sign-up` with a non-invited email is refused.
-- Both administrators can sign in with MFA and access organisation settings.
+- A signed-in non-administrator account without an active organisation membership cannot create a new organisation on `/onboarding` once `SIGN_UP_MODE=invite` or `closed` is active.
+- Both administrators can sign in with MFA, access organisation settings, and receive oversight alerts (in-app and by email when SMTP/SES is configured) whenever the other platform administrator performs a state-changing or impersonation action.
 
 ---
 

@@ -56,9 +56,10 @@ type appSessionUser struct {
 type appSession struct {
 	User    appSessionUser `json:"user"`
 	Session struct {
-		ID        string  `json:"id"`
-		ExpiresAt db.Time `json:"expiresAt"`
-		CreatedAt db.Time `json:"createdAt"`
+		ID             string  `json:"id"`
+		ExpiresAt      db.Time `json:"expiresAt"`
+		CreatedAt      db.Time `json:"createdAt"`
+		ImpersonatedBy *string `json:"impersonatedBy,omitempty"`
 	} `json:"session"`
 	Organisation *authz.Organisation `json:"organisation"`
 	IsClient     bool                `json:"isClient"`
@@ -91,6 +92,7 @@ func (a *appAPI) session(w http.ResponseWriter, r *http.Request) {
 	out := appSession{User: appSessionUser{ID: s.User.ID, Name: s.User.Name, Email: s.User.Email, EmailVerified: s.User.EmailVerified,
 		Image: s.User.Image, TimeZone: s.User.TimeZone, TwoFactorEnabled: s.User.TwoFactorEnabled, Role: s.User.Role}}
 	out.Session.ID, out.Session.ExpiresAt, out.Session.CreatedAt = s.Session.ID, db.Time{Time: s.Session.ExpiresAt}, db.Time{Time: s.Session.CreatedAt}
+	out.Session.ImpersonatedBy = s.Session.ImpersonatedBy
 	org, err := authz.ResolveActiveOrganisation(r.Context(), a.d.DB, s.User.ID, s.Session.CreatedAt, hintedOrganisation(r))
 	if err != nil {
 		if e, ok := apperr.As(err); ok && e.Name == "OrganisationSessionRevokedError" {
@@ -248,13 +250,23 @@ func (a *appAPI) onboarding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := struct {
-		Redirect *string `json:"redirect"`
-	}{}
+		Redirect              *string `json:"redirect"`
+		CanCreateOrganisation bool    `json:"canCreateOrganisation"`
+	}{
+		CanCreateOrganisation: a.canCreateOrganisation(s.User),
+	}
 	if org != nil {
 		d := "/dashboard"
 		resp.Redirect = &d
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (a *appAPI) canCreateOrganisation(u session.User) bool {
+	if a.engine == nil || a.engine.signUpMode == SignUpOpen {
+		return true
+	}
+	return a.engine.isPlatformAdmin(u.ID, u.Role)
 }
 
 var slugStrip = regexp.MustCompile(`[^a-z0-9]+`)
@@ -282,6 +294,10 @@ func (a *appAPI) createOrganisation(w http.ResponseWriter, r *http.Request) {
 	s, err := a.d.Auth.RequireSession(w, r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "")
+		return
+	}
+	if !a.canCreateOrganisation(s.User) {
+		httpx.WriteActionError(w, r, apperr.PermissionDenied("organisation:create", "Only a platform administrator can create a new organisation on this server. Open your invitation link or ask your administrator to add you."), "")
 		return
 	}
 	var body map[string]any
@@ -421,21 +437,17 @@ where user_id = $1 and deleted_at is null and sessions_revoked_at is not null`, 
 	if !createdAt.After(*joinedRevokedAt) {
 		createdAt = joinedRevokedAt.Add(time.Millisecond)
 	}
-	override := sessionFromResult(active)
 	var dontRemember bool
 	if raw, ok := session.ParseCookieHeader(session.CookieHeader(r))[a.engine.names.DontRemember]; ok && raw != "" {
 		_, dontRemember = session.VerifySignedValue(raw, a.engine.secret)
 	}
-	ns, err := a.engine.createSessionFor(r.Context(), r, active.UserID, "", nil, createSessionOpts{
-		dontRemember: dontRemember,
-		override:     &override,
-		createdAt:    &createdAt,
-	})
+	isImpersonated := active.ImpersonatedBy != nil && *active.ImpersonatedBy != ""
+	ns, err := a.engine.createSessionFor(r.Context(), r, active.UserID, "", nil, replaceSessionOpts(active, dontRemember, &createdAt))
 	if err != nil {
 		return err
 	}
 	var maxAge *int
-	if !dontRemember {
+	if !dontRemember && !isImpersonated {
 		v := int(session.ExpiresIn / time.Second)
 		maxAge = &v
 	}

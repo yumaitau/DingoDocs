@@ -13,6 +13,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/integrationcrypto"
 	"dingodocs/internal/outbound"
 )
@@ -94,6 +95,7 @@ func (s *Service) decrypt(value string) (string, error) {
 // (e.g. integration.jira.issue_created keeps metadata.jiraKey). It uses
 // Q(ctx) so it commits with the caller's transaction.
 func (s *Service) auditRaw(ctx context.Context, organisationID, actorID, action, targetType, targetID string, metadata any) error {
+	metadata = audit.ApplyImpersonationAny(ctx, &actorID, metadata)
 	var meta []byte
 	if metadata == nil {
 		meta = []byte("{}")

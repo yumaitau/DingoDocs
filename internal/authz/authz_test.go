@@ -159,6 +159,49 @@ func TestCanGrantRoleFailsClosedOnUnknownRoles(t *testing.T) {
 	}
 }
 
+func TestRoleGrantsNoNewAccess(t *testing.T) {
+	allowed := [][2]Role{
+		{OrganisationOwner, OrganisationOwner},
+		{OrganisationOwner, OrganisationAdministrator},
+		{OrganisationOwner, EngagementManager},
+		{OrganisationOwner, Reviewer},
+		{OrganisationOwner, ReadOnly},
+		{OrganisationAdministrator, Consultant},
+		{EngagementManager, LeadConsultant},
+		{EngagementManager, Reviewer},
+		{LeadConsultant, Consultant},
+		{Consultant, ReadOnly},
+		{Reviewer, ReadOnly},
+		{ClientAdministrator, ClientUser},
+	}
+	for _, tc := range allowed {
+		if !RoleGrantsNoNewAccess(tc[0], tc[1]) {
+			t.Errorf("RoleGrantsNoNewAccess(%s, %s) = false, want true", tc[0], tc[1])
+		}
+	}
+	refused := [][2]Role{
+		{Consultant, OrganisationOwner},
+		{Consultant, EngagementManager},
+		{Consultant, LeadConsultant},
+		{Consultant, Reviewer},     // grants FindingApprove / EvidenceViewRestricted / DataExport
+		{LeadConsultant, Reviewer}, // grants DataExport
+		{ReadOnly, Consultant},
+		{ReadOnly, Reviewer},
+		{ClientUser, ClientAdministrator},
+		{ClientUser, ReadOnly},          // crosses client -> staff surface
+		{ClientAdministrator, ReadOnly}, // crosses client -> staff surface
+		{Consultant, ClientUser},        // crosses staff -> client surface
+		{OrganisationOwner, ClientUser}, // crosses staff -> client surface
+		{OrganisationOwner, "unknown"},  // unknown target fails closed
+		{"unknown", ReadOnly},           // unknown source fails closed
+	}
+	for _, tc := range refused {
+		if RoleGrantsNoNewAccess(tc[0], tc[1]) {
+			t.Errorf("RoleGrantsNoNewAccess(%s, %s) = true, want false", tc[0], tc[1])
+		}
+	}
+}
+
 func TestEffectiveRolesMatrix(t *testing.T) {
 	if got := EffectiveRoles("", Consultant, "eng-1"); got != nil {
 		t.Fatalf("empty org role = %v", got)

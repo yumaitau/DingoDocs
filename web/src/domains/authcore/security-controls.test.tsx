@@ -497,6 +497,49 @@ describe("SecurityControls", () => {
     }
   });
 
+  it("hides organisation creation on OnboardingPage when restricted to platform administrators", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ redirect: null, canCreateOrganisation: false }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+      ),
+    );
+    try {
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <MemoryRouter initialEntries={["/onboarding"]}>
+            <OnboardingPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(
+        await screen.findByRole("heading", {
+          name: "No active organisation membership",
+        }),
+      ).toBeVisible();
+      expect(
+        screen.getByText(/Only a platform administrator can create/i),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Create organisation" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("redirects AccountSecurityPage device revoke on 401 and keeps inline alert on mfa_required", async () => {
     const assignSpy = vi
       .spyOn(browserNavigation, "assign")
@@ -551,6 +594,49 @@ describe("SecurityControls", () => {
       );
     } finally {
       assignSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("hides organisation creation on OnboardingPage when restricted to platform administrators", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ redirect: null, canCreateOrganisation: false }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+      ),
+    );
+    try {
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <MemoryRouter initialEntries={["/onboarding"]}>
+            <OnboardingPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(
+        await screen.findByRole("heading", {
+          name: "No active organisation membership",
+        }),
+      ).toBeVisible();
+      expect(
+        screen.getByText(/Only a platform administrator can create/i),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Create organisation" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+    } finally {
       vi.unstubAllGlobals();
     }
   });

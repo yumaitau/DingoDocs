@@ -275,14 +275,19 @@ func (e *Engine) finishTwoFactor(c *rc, t *twoFactorContext, trustDevice bool) (
 }
 
 // rotateSession mirrors createSession(user, false, activeSession) +
-// setSessionCookie + deleteSession(active) used by enable/disable/verify.
+// setSessionCookie + deleteSession(active) used by enable/disable/verify,
+// carrying impersonated_by and both expiry limits forward.
 func (e *Engine) rotateSession(c *rc, active session.Session) (string, error) {
-	override := sessionFromResult(active)
-	ns, err := e.createSession(c, active.UserID, createSessionOpts{override: &override})
+	ns, err := e.createSession(c, active.UserID, replaceSessionOpts(active, false, nil))
 	if err != nil {
 		return "", err
 	}
-	c.setSessionCookie(ns.Token, nil)
+	if active.ImpersonatedBy != nil && *active.ImpersonatedBy != "" {
+		dr := true
+		c.setSessionCookie(ns.Token, &dr)
+	} else {
+		c.setSessionCookie(ns.Token, nil)
+	}
 	if err := e.deleteSession(c.ctx, c.r, active.Token); err != nil {
 		return "", err
 	}
@@ -293,6 +298,9 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 	s, err := c.requireSession()
 	if err != nil {
 		return nil, err
+	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("change two-factor authentication")
 	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
@@ -371,6 +379,9 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("change two-factor authentication")
+	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
 	}
@@ -385,14 +396,25 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	if !ok {
 		return nil, errInvalidPassword()
 	}
+	var otherDeleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 		if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = false, updated_at = $2 where id = $1`, s.User.ID, e.now()); err != nil {
 			return err
 		}
-		_, err := e.q(ctx).Exec(ctx, `delete from two_factor where user_id = $1`, s.User.ID)
+		if _, err := e.q(ctx).Exec(ctx, `delete from two_factor where user_id = $1`, s.User.ID); err != nil {
+			return err
+		}
+		rows, err := e.q(ctx).Query(ctx, `delete from sessions where (user_id = $1 or lower(impersonated_by) = lower($1::text)) and token <> $2 returning `+sessionColumns, s.User.ID, s.Session.Token)
+		if err != nil {
+			return err
+		}
+		otherDeleted, err = scanSessions(rows)
 		return err
 	}); err != nil {
 		return nil, err
+	}
+	for _, ds := range otherDeleted {
+		e.auditSession(c.ctx, c.r, "authentication.session.ended", ds)
 	}
 	if _, err := e.rotateSession(c, s.Session); err != nil {
 		return nil, err
@@ -411,6 +433,9 @@ func (e *Engine) twoFactorGetTOTPURI(c *rc) (any, error) {
 	s, err := c.requireSession()
 	if err != nil {
 		return nil, err
+	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("view authenticator secrets")
 	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
@@ -461,6 +486,9 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isImpersonatedSession(t.session) {
+		return nil, errImpersonationNotAllowed("change two-factor authentication")
+	}
 	signIn := t.session == nil
 	tf, err := e.findTwoFactor(c.ctx, t.user.ID)
 	if err != nil {
@@ -496,16 +524,30 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 	}
 	if !tf.Verified {
 		enableUser := !t.user.TwoFactorEnabled
+		var otherDeleted []sessionRow
 		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 			if enableUser {
 				if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = true, updated_at = $2 where id = $1`, t.user.ID, e.now()); err != nil {
 					return err
 				}
 			}
-			_, err := e.q(ctx).Exec(ctx, `update two_factor set verified = true where id = $1 and user_id = $2`, tf.ID, t.user.ID)
-			return err
+			if _, err := e.q(ctx).Exec(ctx, `update two_factor set verified = true where id = $1 and user_id = $2`, tf.ID, t.user.ID); err != nil {
+				return err
+			}
+			if enableUser && t.session != nil {
+				rows, err := e.q(ctx).Query(ctx, `delete from sessions where (user_id = $1 or lower(impersonated_by) = lower($1::text)) and token <> $2 returning `+sessionColumns, t.user.ID, t.session.Session.Token)
+				if err != nil {
+					return err
+				}
+				otherDeleted, err = scanSessions(rows)
+				return err
+			}
+			return nil
 		}); err != nil {
 			return nil, err
+		}
+		for _, ds := range otherDeleted {
+			e.auditSession(c.ctx, c.r, "authentication.session.ended", ds)
 		}
 		if enableUser {
 			t.user.TwoFactorEnabled = true
@@ -538,6 +580,9 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	t, err := e.verifyTwoFactorContext(c)
 	if err != nil {
 		return nil, err
+	}
+	if isImpersonatedSession(t.session) {
+		return nil, errImpersonationNotAllowed("verify backup codes")
 	}
 	signIn := t.session == nil
 	tf, err := e.findTwoFactor(c.ctx, t.user.ID)
@@ -639,6 +684,9 @@ func (e *Engine) twoFactorGenerateBackupCodes(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isImpersonatedSession(s) {
+		return nil, errImpersonationNotAllowed("generate backup codes")
+	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
 	}
@@ -692,6 +740,9 @@ func (e *Engine) twoFactorVerifyOTP(c *rc) (any, error) {
 	t, err := e.verifyTwoFactorContext(c)
 	if err != nil {
 		return nil, err
+	}
+	if isImpersonatedSession(t.session) {
+		return nil, errImpersonationNotAllowed("change two-factor authentication")
 	}
 	key := t.user.ID + "!"
 	if t.session != nil {

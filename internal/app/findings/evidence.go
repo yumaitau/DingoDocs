@@ -18,6 +18,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/logx"
@@ -376,10 +377,16 @@ and id = any($3::uuid[]) and deleted_at is null`, a.OrganisationID, in.Engagemen
 values ($1, 'evidence.scan', $2, $3)`, a.OrganisationID, payload, "evidence.scan:"+row.ID); err != nil {
 			return err
 		}
-		metadata, _ := json.Marshal(map[string]any{"engagementId": in.EngagementID, "classification": in.Classification,
+		auditActorID := a.UserID
+		auditMeta := audit.ApplyImpersonation(ctx, &auditActorID, map[string]any{"engagementId": in.EngagementID, "classification": in.Classification,
 			"sha256": stored.SHA256, "version": version})
+		var auditActor any = uploadedBy
+		if auditActorID != "" {
+			auditActor = auditActorID
+		}
+		metadata, _ := json.Marshal(auditMeta)
 		if _, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,'evidence.uploaded','evidence',$3,$4)`, a.OrganisationID, uploadedBy, row.ID, metadata); err != nil {
+values ($1,$2,'evidence.uploaded','evidence',$3,$4)`, a.OrganisationID, auditActor, row.ID, metadata); err != nil {
 			return err
 		}
 		if onStored != nil {
@@ -554,9 +561,15 @@ where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.del
 
 // AuditDownload mirrors auditEvidenceDownload.
 func (s *EvidenceService) AuditDownload(ctx context.Context, a EvidenceActor, row Evidence, action string) error {
-	metadata, _ := json.Marshal(map[string]any{"engagementId": row.EngagementID, "classification": row.Classification, "version": row.Version})
+	actorID := a.UserID
+	meta := audit.ApplyImpersonation(ctx, &actorID, map[string]any{"engagementId": row.EngagementID, "classification": row.Classification, "version": row.Version})
+	metadata, _ := json.Marshal(meta)
+	var actor any
+	if actorID != "" {
+		actor = actorID
+	}
 	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, a.UserID, action, row.ID, metadata)
+values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, actor, action, row.ID, metadata)
 	return err
 }
 
@@ -723,9 +736,11 @@ values ($1,$2,$3,$4,$5)`, a.OrganisationID, source.ID, row.ID, a.UserID, data); 
 		for i, op := range ops {
 			types[i] = op.Type
 		}
-		metadata, _ := json.Marshal(map[string]any{"sourceEvidenceId": source.ID, "operationTypes": types})
+		auditActorID := a.UserID
+		meta := audit.ApplyImpersonation(ctx, &auditActorID, map[string]any{"sourceEvidenceId": source.ID, "operationTypes": types})
+		metadata, _ := json.Marshal(meta)
 		_, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID, a.UserID, row.ID, metadata)
+values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID, auditActorID, row.ID, metadata)
 		return err
 	})
 	return derived, err

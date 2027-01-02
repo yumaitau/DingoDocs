@@ -152,6 +152,7 @@ func jsonOrNil(m map[string]any) any {
 // Record mirrors recordAudit(). Forwarding to SIEM is best-effort and
 // asynchronous with a 3s timeout (TS awaited it; failures were swallowed).
 func (l *Logger) Record(ctx context.Context, meta RequestMeta, e Event) error {
+	e.Metadata = ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
 	metadata := Redact(e.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -251,6 +252,7 @@ where m.user_id = $1 and m.deleted_at is null and o.deleted_at is null`, userID)
 
 // insertRaw writes an authentication audit row with redacted metadata.
 func (l *Logger) insertRaw(ctx context.Context, meta RequestMeta, e Event) error {
+	e.Metadata = ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
 	metadata := Redact(e.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}

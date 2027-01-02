@@ -1,5 +1,14 @@
 # Upgrade and rollback runbook
 
+## Platform administration auditing, session revocation and organisation creation (no migration)
+
+No database migration and no new environment variables are required.
+
+- **Sessions end on role, password and second-factor changes:** Updating a member's organisation role (via **Settings → Security and operations** or SCIM group mapping), platform role, administrator-set password, or administrator-updated second-factor state now ends that person's active sessions in the same step so they sign in again with the updated permissions. Multi-organisation members keep their sessions in other organisations when one organisation changes their role. Users changing their own password in **Account security** end their other browser sessions when **Sign out my other devices** is ticked (ticked by default). Plan bulk role or SCIM group updates outside active authoring hours so testers do not lose unsaved browser work.
+- **Organisation creation on `SIGN_UP_MODE=invite` and `closed` servers:** Only platform administrators (`BETTER_AUTH_ADMIN_USER_IDS` or `users.role` containing `admin`) can create new organisations once `SIGN_UP_MODE` is `invite` or `closed`. Confirm that every operator who needs to provision new organisations is listed in `BETTER_AUTH_ADMIN_USER_IDS` before upgrading.
+- **Platform administrator audit events and alerts:** Every `/api/auth/admin/*` call now records a `platform_admin.*` audit event, impersonation records both the administrator and the impersonated account across audit logs, and state-changing or impersonation actions notify other active platform administrators in-app and by email (when SMTP/SES is configured). Review `BETTER_AUTH_ADMIN_USER_IDS` and `users.role` so alerts reach the intended administrators.
+- **Rollback:** This release uses the same database schema. Stop the new binary and start the previous binary against the same database; no rollback SQL is needed.
+
 ## Reports after a retest (no migration)
 
 New exports and the client's preview print the status of a finding once it has moved on since publication, for example **Resolved** or **Risk accepted**. The files staff download were generated earlier and do not change. The portal makes the client's PDF and Word files at each download, so a report that is already published shows the status there after the upgrade. It can therefore differ from a copy the client saved before.

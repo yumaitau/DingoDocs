@@ -175,6 +175,10 @@ and retention_status = 'active' and retention_until <= $3 for update`, c.ID, org
 			if o.ActorID != "" {
 				payload["actorId"] = o.ActorID
 			}
+			if imp, ok := audit.ImpersonationFrom(ctx); ok {
+				payload["impersonatedBy"] = imp.ImpersonatedBy
+				payload["impersonatedUserId"] = imp.ImpersonatedUserID
+			}
 			if _, err := q.Exec(ctx, `insert into background_jobs (organisation_id, type, idempotency_key, payload)
 values ($1, 'retention.delete', $2, $3)`, organisationID, "retention.delete:"+id, rawJSON(payload)); err != nil {
 				return err
@@ -242,14 +246,16 @@ where id = $1 and organisation_id = $2 and retention_status = 'deletion_pending'
 			return err
 		}
 		updated = true
+		auditActorID := actorID
 		metadata := map[string]any{"scheduled": scheduled, "filename": filename, "sizeBytes": size, "retainedMetadata": true}
-		if actorID != "" {
-			metadata["requestedBy"] = actorID
+		metadata = audit.ApplyImpersonation(ctx, &auditActorID, metadata)
+		if auditActorID != "" {
+			metadata["requestedBy"] = auditActorID
 		}
 		// actorId only when the user still exists (TS subselect).
 		_, err = q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
 values ($1, (select id from users where id = $2::uuid), 'retention.evidence.destroyed', 'evidence', $3, $4)`,
-			organisationID, nullIfEmpty(actorID), evidenceID, rawJSON(metadata))
+			organisationID, nullIfEmpty(auditActorID), evidenceID, rawJSON(metadata))
 		return err
 	})
 	return updated, err
@@ -327,7 +333,16 @@ func registerRetentionJobs(d *app.Deps) {
 		}
 		scheduled, _ := payload["scheduled"].(bool)
 		// The TS job runner used the owner connection (no tenant scope).
-		_, err := h.FinishEvidenceDeletion(db.WithoutScope(ctx), org, evidenceID, actorID, scheduled, d.Storage)
+		jobCtx := db.WithoutScope(ctx)
+		impBy, _ := payload["impersonatedBy"].(string)
+		impUser, _ := payload["impersonatedUserId"].(string)
+		if db.IsUUID(impBy) && db.IsUUID(impUser) {
+			jobCtx = audit.WithImpersonation(jobCtx, audit.Impersonation{
+				ImpersonatedBy:     impBy,
+				ImpersonatedUserID: impUser,
+			})
+		}
+		_, err := h.FinishEvidenceDeletion(jobCtx, org, evidenceID, actorID, scheduled, d.Storage)
 		return err
 	})
 	jobs.RegisterHandler("retention.process", func(ctx context.Context, organisationID string, payload map[string]any) error {

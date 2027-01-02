@@ -421,7 +421,7 @@ values ($1,$2,$3,$4,$5,now() + interval '1 minute') returning id`, org, invitedE
 		adminID := f.user("Org Admin")
 		f.member(org, adminID, "organisation_administrator")
 		ownerInvID := invite("organisation_owner", httpx.NewUUID()+httpx.NewUUID())
-		if err := f.h.RevokeSecureInvitation(ctx, SecurityActor{org, adminID}, ownerInvID); err == nil || !strings.Contains(err.Error(), "more privileged role") {
+		if err := f.h.RevokeSecureInvitation(ctx, SecurityActor{OrganisationID: org, UserID: adminID}, ownerInvID); err == nil || !strings.Contains(err.Error(), "more privileged role") {
 			t.Fatalf("admin revoking owner invitation = %v", err)
 		}
 		if err := f.h.RevokeSecureInvitation(ctx, actor, ownerInvID); err != nil {

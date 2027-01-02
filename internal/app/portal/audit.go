@@ -19,6 +19,7 @@ import (
 // null when absent. The row goes through Q(ctx), so inside a tenant
 // transaction it commits atomically with the change, like `tx.insert`.
 func (s *Service) insertAudit(ctx context.Context, e audit.Event) error {
+	e.Metadata = audit.ApplyImpersonation(ctx, &e.ActorID, e.Metadata)
 	metadata := e.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}

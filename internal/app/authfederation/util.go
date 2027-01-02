@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
 
@@ -42,6 +43,7 @@ func nullable(s string) any {
 }
 
 func insertAudit(ctx context.Context, q db.Querier, row auditRow) error {
+	row.Metadata = audit.ApplyImpersonation(ctx, &row.ActorID, row.Metadata)
 	metadata := row.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}
