@@ -305,9 +305,9 @@ values ($1, $2, 'missing-object-authorisation', 1, 'Missing object-level authori
 			return err
 		}
 		if err := exec(`insert into findings (id, organisation_id, engagement_id, template_id, template_version, template_snapshot, identifier, title, status, severity,
-  likelihood, impact, cvss_vector, executive_summary, technical_detail, remediation, author_id, reviewer_id)
+  likelihood, impact, cvss_vector, cvss_score, executive_summary, technical_detail, remediation, author_id, reviewer_id)
 values ($1, $2, $3, $4, 1, $5::jsonb, 'WEB-001', 'Missing object-level authorisation exposes invoices', 'ready_for_review', 'high',
-  'likely', 'major', 'CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N',
+  'likely', 'major', 'CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N', 7.1,
   'Authenticated users can retrieve invoices belonging to other customer accounts.',
   'Changing the invoice identifier returns records without verifying tenant ownership.',
   'Authorise every invoice lookup against the authenticated account before returning data.', $6, $6) on conflict do nothing`,

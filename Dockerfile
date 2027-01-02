@@ -109,6 +109,7 @@ RUN apk upgrade --no-cache \
 COPY --from=build /out/dingodocs /app/dingodocs
 # Report rendering embeds these fonts (public/fonts) at runtime.
 COPY public/fonts /app/public/fonts
+COPY LICENSE NOTICE /app/
 # dingodocs-entrypoint keeps deployments written for the Node image working:
 # it maps `node server.js` / `node dist/migrate.cjs` (as CMD/args, or as the
 # command through the `node` alias) to `serve` / `migrate`. The image has no

@@ -5127,7 +5127,7 @@
           "cvssScore": {
             "type": "string",
             "pattern": "^\\d{1,2}(\\.\\d)?$",
-            "description": "A score from 0 to 10. When omitted, it is calculated from cvssVector."
+            "description": "A score from 0 to 10. When omitted, a new cvssVector calculates it and an unchanged one leaves it."
           },
           "executiveSummary": {
             "type": "string",

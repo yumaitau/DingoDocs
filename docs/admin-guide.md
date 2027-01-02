@@ -143,6 +143,12 @@ DATABASE_URL="$DATABASE_URL" STORAGE_PROVIDER="$STORAGE_PROVIDER" dingodocs veri
 
 `dingodocs verify-report-exports` checks `approved`, `published`, and `client_review` report versions by default (plus superseded historical versions with `published_at` set) across all active organisations (`--org <uuid>` scopes to one organisation, `--statuses <csv>` overrides the status filter, `--all` checks all statuses, and `--json` emits JSON). It verifies storage health first, never writes to the database or object storage, compares `json` exports in full against `report_versions.content`, checks `html`, `markdown`, and `docx` for report title plus finding identifiers, titles, and severities (when a `findings` section is present) and recommendation identifiers and titles (when present), and verifies object existence, SHA-256 checksums, and container/header integrity (`%PDF-`/`%%EOF` or valid ZIP) for `pdf`, `xlsx`, and `pptx` without parsing rendered prose (so a clean result on a PDF-only version does not prove the PDF body matches later content edits). It exits `0` when clean and `1` when discrepancies are detected. See [Upgrade and rollback runbook](upgrade.md#auditing-pre-0022-report-exports-dingodocs-verify-report-exports) for remediation steps.
 
+### Findings with a different CVSS score (`dingodocs check-cvss-scores`)
+
+`dingodocs check-cvss-scores` lists findings whose stored CVSS score differs from the score of their vector, and findings whose vector is not valid. Each line names the organisation, engagement, finding, status and both scores. It never changes anything and needs only `DATABASE_URL`. `--org <uuid>` limits it to one organisation and `--json` prints JSON.
+
+A difference can be intended. The list exits with 0 either way, so use the JSON output for monitoring. No score, severity or issued report changes until a person edits the finding. Accepting the calculated score is recorded in the audit log as `finding.cvss_score_accepted`, with the earlier and the new score.
+
 ### Evidence storage quotas and upload rate limits
 
 To prevent a single account or compromised portal contact from filling object storage, DingoDocs enforces two server-side upload limits across staff UI/REST uploads (`POST /api/v1/engagements/{id}/evidence`), MCP `capture_evidence`, and client portal remediation uploads (`POST /api/app/portal/engagements/{id}/upload-remediation-evidence`):

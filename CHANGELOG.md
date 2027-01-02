@@ -4,6 +4,14 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### CVSS scores
+
+- **CVSS 4.0 scores now follow the official calculation by FIRST.** Until now an empty score was filled with an approximation that was often too low. If you use CVSS 4.0, read the [upgrade notes](docs/upgrade.md): `dingodocs check-cvss-scores` lists the findings to look at.
+- **Scores already stored and reports already issued stay as they are.** A finding whose score differs from its vector shows both, and somebody who may edit it can accept the calculated one. The audit log records that.
+- **All groups of metrics count:** threat and environmental for CVSS 4.0, temporal and environmental for 3.1. A vector that is not valid is refused with the reason.
+- A new vector calculates the score again, unless you change the score too.
+- The guides now say that a new organisation starts without library entries and runbooks, which ticket systems can be connected, and what the import from other reporting products reads.
+
 ### Audit log and SIEM forwarding
 
 - **The SIEM gets every audit event, also after an outage.** Events wait in a stored queue and are sent again until the SIEM confirms them, for more than a week if it can't be reached. `/api/ready` and **Audit Log** show what is waiting and when the last delivery was confirmed. `dingodocs siem-resend` sends events again that were given up. Organisations take turns, so a large backlog of one does not delay the others. Internal HTTPS addresses are allowed.

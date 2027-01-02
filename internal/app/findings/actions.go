@@ -498,6 +498,7 @@ type FindingsSectionData struct {
 type FindingView struct {
 	EngagementFinding
 	Comparison *TemplateComparison `json:"comparison"`
+	CvssCheck  *CvssCheck          `json:"cvssCheck"`
 }
 
 // TemplateOption is an approved template option.
@@ -596,7 +597,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 			if writable {
 				markCommentChanges(f.Comments, a.UserID, roles)
 			}
-			data.Findings = append(data.Findings, FindingView{EngagementFinding: f, Comparison: cmp})
+			data.Findings = append(data.Findings, FindingView{EngagementFinding: f, Comparison: cmp, CvssCheck: checkCvss(f.CvssVector, f.CvssScore)})
 		}
 		data.QaIssues = LintFindings(qaInputs(rows), ids)
 		if data.RemovedFindings, err = x.svc.ListRemoved(ctx, a.OrganisationID, engagementID, data.CanAuthorFindings, data.CanApproveFindings); err != nil {
@@ -1358,6 +1359,39 @@ func (x *actions) applyTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		x.fail(w, r, err, "Template could not be applied")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/findings/{id}/accept-cvss-score
+func (x *actions) acceptCvssScore(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err == nil {
+		m := f.entries()
+		version, _ := m["expectedVersion"].(string)
+		score, _ := m["calculatedScore"].(string)
+		expected, parseErr := strconv.Atoi(version)
+		if parseErr != nil || !cvssScorePattern.MatchString(score) {
+			err = apperr.ValidationField("calculatedScore", "Invalid input")
+		} else {
+			err = x.run(r, a, func(ctx context.Context) error {
+				_, err := x.svc.AcceptCvssScore(ctx, actorOf(a), findingID, expected, score)
+				return err
+			})
+		}
+	}
+	if err != nil {
+		x.fail(w, r, err, "Score could not be changed")
 		return
 	}
 	ok(w, nil)

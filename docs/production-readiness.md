@@ -448,6 +448,13 @@ Checked with Go tests against PostgreSQL 16 and with web tests.
 - **Runbooks:** both were added once, also when the seed ran again or an earlier template had been archived. They were attached to engagements of their kind, a step was completed, and they survived an organisation export and import with all goals and expected evidence.
 - **Not checked:** printing on paper, and a real exercise with these runbooks.
 
+## CVSS scores (2 January 2027)
+
+- **Found and fixed:** CVSS 4.0 scores came from an approximation. 11 of 12 example vectors published by FIRST got another score, most of them too low.
+- **Compared with the calculators of FIRST:** 304,976 vectors without a difference, among them every possible CVSS 4.0 base vector and 200,000 random ones with threat, temporal, environmental and supplemental metrics for both versions. 48 published scores and 400 of these vectors stay in the tests.
+- **In a browser:** a finding with an earlier score of 8.5 showed the official 9.3, took it over on request and recorded that in the audit log. A wrongly ordered vector was refused with the right order.
+- **Not checked:** reports issued before the fix. `dingodocs check-cvss-scores` lists the findings to look at.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

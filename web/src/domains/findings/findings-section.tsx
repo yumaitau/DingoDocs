@@ -118,6 +118,13 @@ export type FindingRow = {
     latest: { version: number };
     changes: Array<{ field: string }>;
   } | null;
+  /** Set when the stored score differs from the one of the vector. */
+  cvssCheck?: {
+    storedScore: string | null;
+    calculatedScore?: string;
+    rating?: string;
+    problem?: string;
+  } | null;
 };
 
 type RemovedFindingRow = {
@@ -789,6 +796,16 @@ function FindingRecord({
     preserveOnAuthError: true,
     onSuccess: finishSave,
   });
+  const cvssCheck = finding.cvssCheck;
+  const acceptScore = useFormAction(
+    `${base}/accept-cvss-score`,
+    {
+      ...bound,
+      expectedVersion: String(finding.version),
+      calculatedScore: cvssCheck?.calculatedScore ?? "",
+    },
+    { preserveOnAuthError: true, onSuccess: finishSave },
+  );
   const link = useFormAction(`${base}/evidence-links`, bound, {
     preserveOnAuthError: true,
   });
@@ -808,7 +825,8 @@ function FindingRecord({
   );
   const canEditContent =
     canAuthor && editableFindingStatuses.includes(finding.status);
-  const pending = narrative.pending || applyTemplate.pending;
+  const pending =
+    narrative.pending || applyTemplate.pending || acceptScore.pending;
   const waitingForVersion = savedFrom !== null && finding.version <= savedFrom;
   const saving = pending || waitingForVersion;
   const locked = !canEditContent || saving;
@@ -850,6 +868,7 @@ function FindingRecord({
             {finding.cve ? ` · ${finding.cve}` : ""}
             {finding.epssScore ? ` · EPSS ${finding.epssScore}` : ""}
             {finding.kev ? " · KEV" : ""}
+            {cvssCheck ? " · check the CVSS score" : ""}
             {affectedAssets.length
               ? ` · ${countLabel(affectedAssets.length, "asset")}`
               : ""}
@@ -1171,6 +1190,58 @@ function FindingRecord({
             </form>
           </details>
           <div className="space-y-4">
+            {cvssCheck ? (
+              <section
+                aria-label="CVSS score check"
+                className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"
+              >
+                <h3 className="font-medium">Check the CVSS score</h3>
+                {cvssCheck.problem ? (
+                  <p className="mt-2">
+                    The stored vector is not valid, so its score can&apos;t be
+                    checked. {cvssCheck.problem}
+                  </p>
+                ) : (
+                  <p className="mt-2">
+                    {cvssCheck.storedScore
+                      ? `The stored score is ${cvssCheck.storedScore}.`
+                      : "No score is stored."}{" "}
+                    The vector gives{" "}
+                    <strong>
+                      {cvssCheck.calculatedScore} ({cvssCheck.rating})
+                    </strong>
+                    . The severity of this finding is {finding.severity} and
+                    does not change by itself.
+                  </p>
+                )}
+                {canEditContent ? (
+                  cvssCheck.problem ? null : (
+                    <form
+                      onSubmitCapture={startSave}
+                      onSubmit={acceptScore.onSubmit}
+                      className="mt-3"
+                    >
+                      <ActionError
+                        error={acceptScore.error}
+                        authRecovery={acceptScore.authRecovery}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={saving || Boolean(draft)}
+                      >
+                        Use {cvssCheck.calculatedScore}
+                      </Button>
+                    </form>
+                  )
+                ) : (
+                  <p className="mt-2">
+                    The score can be changed once the finding is back in changes
+                    requested. Reports already issued stay as they are.
+                  </p>
+                )}
+              </section>
+            ) : null}
             {comparison ? (
               <section className="rounded-lg border border-blue-200 bg-blue-50 p-4">
                 <div className="flex items-center gap-2 font-medium text-blue-950">

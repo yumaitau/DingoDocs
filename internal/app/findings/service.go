@@ -665,14 +665,16 @@ func (s *Service) linkAssets(ctx context.Context, a Actor, findingID string, ass
 // NarrativeInput mirrors FindingNarrativeInput. nil pointers are
 // `undefined` (Drizzle skipped those columns in .set()).
 type NarrativeInput struct {
-	Title                string
-	Severity             string
-	SeverityLocked       bool
-	Likelihood           *string
-	Impact               *string
-	CvssVector           *string
-	CvssScore            *string
-	ClearCvssScore       bool
+	Title          string
+	Severity       string
+	SeverityLocked bool
+	Likelihood     *string
+	Impact         *string
+	CvssVector     *string
+	CvssScore      *string
+	ClearCvssScore bool
+	// KeepCvssScore takes CvssScore as given even when the vector changes.
+	KeepCvssScore        bool
 	ExecutiveSummary     *string
 	TechnicalDetail      *string
 	ReproductionSteps    *string
@@ -735,6 +737,31 @@ func validateNarrative(vector, score *string) (*float64, error) {
 		return nil, fail("CVSS score must be between 0 and 10")
 	}
 	return cvss, nil
+}
+
+// narrativeScore is the score to store when f is saved with in, or nil to leave
+// it. A new vector calculates the score again, unless another score was given
+// with it. A vector that is already stored is not checked again, so older
+// findings stay editable, and their score doesn't change by itself.
+func narrativeScore(f Finding, in NarrativeInput) (*float64, error) {
+	vector, stored := strings.TrimSpace(deref(in.CvssVector)), strings.TrimSpace(deref(f.CvssVector))
+	if in.CvssVector == nil || vector == stored {
+		if _, err := ScoreCvss(stored); err != nil {
+			return validateNarrative(nil, in.CvssScore)
+		}
+		return validateNarrative(&stored, in.CvssScore)
+	}
+	if vector != "" && !in.KeepCvssScore && in.CvssScore != nil && f.CvssScore != nil && sameScore(*in.CvssScore, *f.CvssScore) {
+		in.CvssScore = nil
+	}
+	return validateNarrative(&vector, in.CvssScore)
+}
+
+// sameScore compares two scores as numbers, so that "7" equals "7.0".
+func sameScore(a, b string) bool {
+	x, errX := strconv.ParseFloat(strings.TrimSpace(a), 64)
+	y, errY := strconv.ParseFloat(strings.TrimSpace(b), 64)
+	return errX == nil && errY == nil && toFixed1(x) == toFixed1(y)
 }
 
 // toFixed1 mirrors Number.prototype.toFixed(1) (exact binary value, half up).
@@ -992,12 +1019,8 @@ where id = $16 and organisation_id = $17 and version = $18 and status = $19::tex
 
 // UpdateNarrative mirrors updateFindingNarrative.
 func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string, in NarrativeInput, changeSummary string) (Finding, error) {
-	score, err := validateNarrative(in.CvssVector, in.CvssScore)
-	if err != nil {
-		return Finding{}, err
-	}
 	var out Finding
-	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		f, err := s.requireFinding(ctx, a.OrganisationID, findingID)
 		if err != nil {
 			return err
@@ -1007,6 +1030,10 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		}
 		if in.ExpectedVersion != nil && *in.ExpectedVersion != f.Version {
 			return fail("This finding changed in another window. Reload before saving.")
+		}
+		score, err := narrativeScore(f, in)
+		if err != nil {
+			return err
 		}
 		e, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID)
 		if err != nil {
@@ -1136,7 +1163,7 @@ where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.delete
 		in := NarrativeInput{
 			Title: deref(or(p.Title, &cur.Title)), Severity: deref(or(p.Severity, &cur.Severity)), SeverityLocked: severityLocked,
 			Likelihood: or(p.Likelihood, cur.Likelihood), Impact: or(p.Impact, cur.Impact), CvssVector: or(p.CvssVector, cur.CvssVector),
-			CvssScore: or(p.CvssScore, cur.CvssScore), ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
+			CvssScore: or(p.CvssScore, cur.CvssScore), KeepCvssScore: p.CvssScore != nil, ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
 			TechnicalDetail: or(p.TechnicalDetail, cur.TechnicalDetail), ReproductionSteps: or(p.ReproductionSteps, cur.ReproductionSteps),
 			ProofOfConcept: or(p.ProofOfConcept, cur.ProofOfConcept), BusinessImpact: or(p.BusinessImpact, cur.BusinessImpact),
 			TechnicalImpact: or(p.TechnicalImpact, cur.TechnicalImpact), Remediation: or(p.Remediation, cur.Remediation),

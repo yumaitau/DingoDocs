@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -69,33 +68,6 @@ func TestTransitionPermissions(t *testing.T) {
 	yes := true
 	if BulkUpdatePermission("", &yes) != "finding:approve" || BulkUpdatePermission("", nil) != "finding:create" {
 		t.Fatal("bulk")
-	}
-}
-
-func TestCvss31Critical(t *testing.T) {
-	r, err := ScoreCvss("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
-	if err != nil || r != (CvssResult{Version: "3.1", Score: 9.8, Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}) {
-		t.Fatal(r, err)
-	}
-}
-
-func TestCvss40Approximation(t *testing.T) {
-	r, err := ScoreCvss("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N")
-	if err != nil || r.Version != "4.0" || r.Score < 0 || r.Score > 10 {
-		t.Fatal(r, err)
-	}
-}
-
-func TestCvssRejectsUnknown(t *testing.T) {
-	cases := map[string]*regexp.Regexp{
-		"CVSS:2.0/AV:N": regexp.MustCompile(`CVSS:3.1/ or CVSS:4.0/`),
-		"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:X":                         regexp.MustCompile(`Unknown CVSS metric value`),
-		"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/XX:Y": regexp.MustCompile(`Unknown CVSS metric`),
-	}
-	for vector, want := range cases {
-		if _, err := ScoreCvss(vector); err == nil || !want.MatchString(err.Error()) {
-			t.Fatal(vector, err)
-		}
 	}
 }
 

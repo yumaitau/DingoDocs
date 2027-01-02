@@ -558,8 +558,8 @@ export default function SettingsPage() {
         <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Jira (one-way)</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Push findings to Jira issues. Status pull maps known names onto
-            finding workflow transitions.
+            Client contacts can send a shared finding to Jira from the portal.
+            Changes in Jira do not come back to DingoDocs.
           </p>
           <div className="mt-4">
             <JiraConnectionForm {...data.jira} />

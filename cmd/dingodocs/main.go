@@ -5,6 +5,7 @@
 //	dingodocs migrate status         # list pending migrations
 //	dingodocs verify-report-exports  # audit stored report exports against report_versions metadata/content
 //	dingodocs verify-evidence        # audit stored evidence objects against database metadata/checksums
+//	dingodocs check-cvss-scores      # list findings whose CVSS score differs from their vector
 //	dingodocs siem-resend            # queue audit events again that SIEM delivery has given up
 //	dingodocs <tooling cmd>          # export-findings | import-findings | export-templates | gate | seed | mcp
 package main
@@ -45,7 +46,7 @@ func main() {
 }
 
 func usage() error {
-	names := "serve, migrate, verify-report-exports, verify-evidence, erase-client, siem-resend, reencrypt-auth-secrets"
+	names := "serve, migrate, verify-report-exports, verify-evidence, check-cvss-scores, erase-client, siem-resend, reencrypt-auth-secrets"
 	for _, c := range tooling.Commands() {
 		names += ", " + c.Name
 	}
@@ -53,7 +54,7 @@ func usage() error {
 }
 
 func known(command string) bool {
-	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "erase-client" || command == "siem-resend" || command == "reencrypt-auth-secrets" {
+	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "check-cvss-scores" || command == "erase-client" || command == "siem-resend" || command == "reencrypt-auth-secrets" {
 		return true
 	}
 	for _, c := range tooling.Commands() {
@@ -89,6 +90,8 @@ func run(ctx context.Context, args []string) error {
 		return runVerifyEvidence(ctx, args[1:])
 	case "siem-resend":
 		return runResendSIEM(ctx, args[1:])
+	case "check-cvss-scores":
+		return runCheckCvssScores(ctx, args[1:])
 	case "reencrypt-auth-secrets":
 		return runReencryptAuthSecrets(ctx, args[1:])
 	case "-h", "--help", "help":
@@ -234,6 +237,35 @@ func runVerifyEvidence(ctx context.Context, args []string) error {
 		return fmt.Errorf("verify-evidence found %d discrepancy(ies)", result.IssueCount)
 	}
 	return nil
+}
+
+func runCheckCvssScores(ctx context.Context, args []string) error {
+	opts, help, err := findings.ParseCheckCvssArgs(args)
+	if err != nil {
+		return err
+	}
+	if help {
+		_, err := fmt.Fprint(os.Stdout, findings.CheckCvssUsage())
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	url := strings.TrimSpace(cfg.Get("MIGRATION_DATABASE_URL"))
+	if url == "" {
+		url = cfg.DatabaseURL
+	}
+	if url == "" {
+		return errors.New("MIGRATION_DATABASE_URL or DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, url, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	_, err = findings.CheckCvssScores(ctx, database, opts, os.Stdout)
+	return err
 }
 
 func runResendSIEM(ctx context.Context, args []string) error {

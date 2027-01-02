@@ -152,6 +152,111 @@ function sampleTemplate(overrides: Partial<Template> = {}): Template {
 }
 
 describe("FindingsSection", () => {
+  function mountWithScore(overrides: Partial<FindingRow>) {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    let finding = sampleFinding({ cvssScore: "8.5", ...overrides });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          finding = { ...finding, version: 2, cvssScore: "9.3" };
+          finding.cvssCheck = null;
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [finding],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          canAuthorFindings: true,
+          timeZone: "UTC",
+        });
+      }),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    return posts;
+  }
+
+  it("shows a stored CVSS score that differs and changes it only on request", async () => {
+    const posts = mountWithScore({
+      cvssCheck: {
+        storedScore: "8.5",
+        calculatedScore: "9.3",
+        rating: "Critical",
+      },
+    });
+    const notice = await screen.findByRole("region", {
+      name: "CVSS score check",
+    });
+    expect(notice).toHaveTextContent(
+      "The stored score is 8.5. The vector gives 9.3 (Critical). The severity of this finding is high and does not change by itself.",
+    );
+    expect(screen.getByText(/check the CVSS score/)).toBeInTheDocument();
+    expect(posts).toEqual([]);
+
+    fireEvent.click(within(notice).getByRole("button", { name: "Use 9.3" }));
+    await waitFor(() =>
+      expect(posts).toEqual([
+        {
+          url: `/api/app/findings/findings/${findingIdOne}/accept-cvss-score`,
+          body: {
+            engagementId: engagementProps.engagementId,
+            expectedVersion: "1",
+            calculatedScore: "9.3",
+          },
+        },
+      ]),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "CVSS score check" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("CVSS score")).toHaveValue("9.3");
+  });
+
+  it("offers no new CVSS score for a published finding or an invalid vector", async () => {
+    mountWithScore({
+      status: "published",
+      cvssCheck: {
+        storedScore: "8.5",
+        calculatedScore: "9.3",
+        rating: "Critical",
+      },
+    });
+    expect(
+      await screen.findByText(/Reports already issued stay as they are/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Use 9.3" }),
+    ).not.toBeInTheDocument();
+    cleanup();
+
+    mountWithScore({
+      cvssCheck: {
+        storedScore: "8.5",
+        problem: "Unknown CVSS metric: XX is not part of CVSS:4.0",
+      },
+    });
+    expect(
+      await screen.findByText(/Unknown CVSS metric: XX is not part/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Use / }),
+    ).not.toBeInTheDocument();
+  });
+
   function mountEditor(failFirstRefresh = false) {
     let status = 200;
     let finish!: () => void;
