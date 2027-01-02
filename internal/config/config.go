@@ -191,6 +191,10 @@ func (c *Config) ValidateForServe() error {
 		if encKey == c.AuthSecret {
 			return errors.New("INTEGRATION_ENCRYPTION_KEY must differ from BETTER_AUTH_SECRET in production")
 		}
+		if encKey == c.PreviousAuthSecret {
+			// Would otherwise only be refused after the swap of the two secrets.
+			return errors.New("INTEGRATION_ENCRYPTION_KEY must differ from BETTER_AUTH_PREVIOUS_SECRET in production")
+		}
 		if u, err := url.Parse(c.DatabaseURL); err == nil && u.User != nil {
 			if pw, hasPw := u.User.Password(); hasPw && strings.EqualFold(strings.TrimSpace(pw), "replace-with-random-password") {
 				return errors.New("DATABASE_URL must not use the placeholder password in production")

@@ -98,12 +98,7 @@ func (a *appAPI) session(w http.ResponseWriter, r *http.Request) {
 	}
 	out := appSession{User: appSessionUser{ID: s.User.ID, Name: s.User.Name, Email: s.User.Email, EmailVerified: s.User.EmailVerified,
 		Image: s.User.Image, TimeZone: s.User.TimeZone, TwoFactorEnabled: s.User.TwoFactorEnabled, Role: s.User.Role},
-		SessionLimits: a.d.Sessions.Limits()}
-	if s.Session.EffectiveIdle > 0 {
-		// This session's own limit: shorter after the limits were raised, and
-		// longer with "Remember me" switched off where earlier limits apply.
-		out.SessionLimits.IdleSeconds = int(s.Session.EffectiveIdle / time.Second)
-	}
+		SessionLimits: a.limitsOf(s)}
 	out.Session.ID, out.Session.ExpiresAt, out.Session.CreatedAt = s.Session.ID, db.Time{Time: s.Session.ExpiresAt}, db.Time{Time: s.Session.CreatedAt}
 	out.Session.ImpersonatedBy = s.Session.ImpersonatedBy
 	now := time.Now()
@@ -153,6 +148,11 @@ func (a *appAPI) accountSecurity(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	s, err := a.d.Auth.Session(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	devices, err := a.security.ListUserDevices(r.Context(), actor.UserID)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -168,7 +168,18 @@ func (a *appAPI) accountSecurity(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, Passkeys: passkeys, CurrentSessionID: actor.SessionID, SessionLimits: a.d.Sessions.Limits()})
+	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, Passkeys: passkeys, CurrentSessionID: actor.SessionID, SessionLimits: a.limitsOf(s)})
+}
+
+// limitsOf are the limits of this session: its own idle limit is shorter after
+// the limits were raised, and longer with "Remember me" switched off where
+// earlier limits apply.
+func (a *appAPI) limitsOf(s *session.Result) session.SessionLimits {
+	limits := a.d.Sessions.Limits()
+	if s != nil && s.Session.EffectiveIdle > 0 {
+		limits.IdleSeconds = int(s.Session.EffectiveIdle / time.Second)
+	}
+	return limits
 }
 
 // securityActor is requireOrganisationContext with the account-security

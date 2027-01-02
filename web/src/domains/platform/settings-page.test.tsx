@@ -1011,6 +1011,13 @@ describe("settings page member roles", () => {
     );
 
     await waitFor(() => expect(adopted).toBe(true));
-    expect(await screen.findByText(/15 minutes/)).toBeInTheDocument();
+    // The notice is gone after the change, and the message stays.
+    expect(
+      await screen.findByText(/^Session limits updated to 15 minutes idle/),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByText(/This installation kept/)).toBeNull(),
+    );
+    expect(screen.getByText(/^Session limits updated/)).toBeVisible();
   });
 });

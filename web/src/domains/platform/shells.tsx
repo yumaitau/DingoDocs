@@ -51,7 +51,13 @@ import {
   sessionQueryKey,
   useLoadedSession,
   useOptionalSessionRole,
+  type AppSession,
 } from "@/lib/session";
+import {
+  announceSignOut,
+  forgetSignOut,
+  rememberSignOut,
+} from "@/lib/session-activity";
 import { cn } from "@/lib/utils";
 import { getDictionary } from "./i18n";
 import { LocaleSwitch, useStoredLocale } from "./locale-switch";
@@ -152,11 +158,16 @@ function useSignOut() {
     // A page still loading would be refused once the session ends, and its
     // error would redirect to /sign-in?next=<current path>.
     await client.cancelQueries();
+    const sessionId = client.getQueryData<AppSession | null>(sessionQueryKey)
+      ?.session?.id;
+    announceSignOut();
+    rememberSignOut(sessionId);
     try {
       // auth-core's signOut() follows an identity-provider logout URL
       // (RP-initiated logout for Entra/OIDC accounts) like better-auth's
       // redirectPlugin did.
-      await authSignOut();
+      const result = await authSignOut();
+      if (!result?.error) forgetSignOut();
     } catch {
       /* signOut() swallowed failures too; navigation still happens */
     } finally {

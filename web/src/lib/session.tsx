@@ -12,7 +12,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createContext, useContext, type ReactNode } from "react";
-import { api, ApiError, pinPageIdentity } from "./api";
+import { ACTION_HEADER, api, ApiError, pinPageIdentity } from "./api";
+import { forgetSignOut, pendingSignOut } from "./session-activity";
 
 const signingOutClients = new WeakSet<QueryClient>();
 
@@ -87,7 +88,19 @@ export const sessionQueryKey = ["app", "session"] as const;
 
 export function fetchSession(): Promise<AppSession | null> {
   return api<AppSession>("/api/app/session")
-    .then((session) => {
+    .then(async (session) => {
+      const pending = pendingSignOut();
+      if (pending && session?.session?.id === pending) {
+        // This browser closed the page while it had no connection.
+        const response = await fetch("/api/auth/sign-out", {
+          method: "POST",
+          headers: { "content-type": "application/json", [ACTION_HEADER]: "1" },
+          body: JSON.stringify({ disableRedirect: true }),
+        });
+        if (response.ok) forgetSignOut();
+        return null;
+      }
+      if (pending && session) forgetSignOut(); // a later sign-in
       if (session?.user)
         pinPageIdentity({
           userId: session.user.id,

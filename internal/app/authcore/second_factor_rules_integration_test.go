@@ -665,3 +665,69 @@ func TestSavingTheOIDCOptionSwitchesItOn(t *testing.T) {
 		t.Fatal(r.status, r.raw)
 	}
 }
+
+// Organisation A lets SAML sign-ins skip the authenticator code. That counts
+// for A only: B asks for the code, and gets it in the running session.
+func TestSkippedCodeDoesNotCountForAnotherOrganisation(t *testing.T) {
+	h, _ := newMultiDomainHarness(t, nil)
+	ctx := context.Background()
+	email := unique("samlmember")
+	id := h.createUser(email, pw, true, false)
+	a, b := h.mfaOrg(id, "consultant"), h.mfaOrg(id, "consultant")
+	if _, err := h.pool.Exec(ctx, `update organisations set security_policy = security_policy || '{"sso":{"protocol":"saml","issuer":"https://idp-a.example/saml","idpEnforcesMfa":true}}' where id = $1`, a); err != nil {
+		t.Fatal(err)
+	}
+	c := h.signIn(email, pw, ip(80))
+	key, r := c.enrolTOTP(80)
+	mustStatus(t, "authenticator", r, 200)
+	mustStatus(t, "B after the code", h.in(c, b).do("GET", "/api/app/platform/team", nil, ip(80)), 200)
+	// The same session, as if it came from A's identity provider.
+	if _, err := h.pool.Exec(ctx, `update sessions set auth_method = 'saml', auth_provider_id = 'saml:' || $2, auth_issuer = 'https://idp-a.example/saml' where user_id = $1`, id, a); err != nil {
+		t.Fatal(err)
+	}
+	mustStatus(t, "A trusts its provider", h.in(c, a).do("GET", "/api/app/platform/team", nil, ip(81)), 200)
+	mustStatus(t, "B does not", h.in(c, b).do("GET", "/api/app/platform/team", nil, ip(81)), 403)
+	if mfa := h.appSessionMFA(c, 82); mfa["blocked"] != true || !strings.Contains(toText(mfa["message"]), "did not ask for the code") {
+		t.Errorf("what the person is told: %v", mfa)
+	}
+	mustStatus(t, "code in the session", c.do("POST", "/api/auth/two-factor/verify-totp", map[string]any{"code": authcore.TOTPCodeForTests(key, time.Now())}, ip(83)), 200)
+	mustStatus(t, "B after the code", c.do("GET", "/api/app/platform/team", nil, ip(83)), 200)
+}
+
+func TestPasskeyChangesAreRecorded(t *testing.T) {
+	h, _ := newMultiDomainHarness(t, nil)
+	ctx := context.Background()
+	email := unique("auditkey")
+	id := h.createUser(email, pw, true, false)
+	org := h.createOrg("Passkey Audit Org")
+	h.addMember(org, id, "consultant")
+	c := h.signIn(email, pw, ip(85))
+	added := c.registerPasskey(newTestPasskeyAuthenticator(t, h.base), 85)
+	mustStatus(t, "add", added, 200)
+	pk := toText(added.body["id"])
+	mustStatus(t, "remove", c.do("POST", "/api/auth/passkey/delete-passkey", map[string]any{"id": pk}, ip(86)), 200)
+	for action, verified := range map[string]string{"authentication.passkey.added": "true", "authentication.passkey.removed": ""} {
+		var n int
+		if err := h.pool.QueryRow(ctx, `select count(*) from audit_events where action = $1 and organisation_id = $2 and actor_id = $3 and target_type = 'passkey'
+ and target_id = $4 and metadata->>'name' = 'Key' and coalesce(metadata->>'userVerified', '') = $5 and ip_address is not null`, action, org, id, pk, verified).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s recorded %d times, %v", action, n, err)
+		}
+	}
+}
+
+// Account security names the limit of this session, not the installation's.
+func TestAccountSecurityShowsTheSessionsOwnLimit(t *testing.T) {
+	h, _ := newMultiDomainHarness(t, nil)
+	h.deps.Sessions.SetLimits(8*time.Hour, 12*time.Hour, "legacy_preserved", false)
+	email := unique("ownlimit")
+	id := h.createUser(email, pw, true, false)
+	org := h.createOrg("Own Limit Org")
+	h.addMember(org, id, "consultant")
+	c := h.in(h.client(), org)
+	mustStatus(t, "sign in", c.do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": pw, "rememberMe": false}, ip(88)), 200)
+	r := c.do("GET", "/api/app/authcore/account-security", nil, ip(88))
+	mustStatus(t, "account security", r, 200)
+	if limits, _ := r.body["sessionLimits"].(map[string]any); limits["idleSeconds"] != float64(43200) {
+		t.Errorf("shows %v, want 12 hours", r.body["sessionLimits"])
+	}
+}

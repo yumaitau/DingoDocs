@@ -99,8 +99,8 @@ export type KeepaliveRecord = {
   endsAt?: number;
   /** The idle limit the server applies to this session now. */
   idleSeconds?: number;
-  /** The session ran out, or was ended by somebody. */
-  state?: "ended" | "revoked";
+  /** The session ran out, was ended by somebody, or the person signed out. */
+  state?: "ended" | "revoked" | "signed-out";
 };
 
 export const KEEPALIVE_STORAGE_KEY = "dingodocs.sessionKeepalive";
@@ -139,4 +139,41 @@ export function clearKeepalive() {
   } catch {
     // Ignore storage errors.
   }
+}
+
+const PENDING_SIGN_OUT_KEY = "dingodocs.pendingSignOut";
+
+/**
+ * Remembers which session this browser wanted to end. Without a connection the
+ * server never hears of it, and reloading the page would open it again. The
+ * next answer for that session ends it instead (lib/session.tsx).
+ */
+export function rememberSignOut(sessionId: string | undefined) {
+  try {
+    if (sessionId) window.localStorage.setItem(PENDING_SIGN_OUT_KEY, sessionId);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function pendingSignOut(): string | null {
+  try {
+    return window.localStorage.getItem(PENDING_SIGN_OUT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function forgetSignOut() {
+  try {
+    window.localStorage.removeItem(PENDING_SIGN_OUT_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/** The person signed out here: the other tabs leave their pages too. */
+export function announceSignOut() {
+  const record = readKeepalive();
+  if (record) writeKeepalive({ ...record, state: "signed-out" });
 }

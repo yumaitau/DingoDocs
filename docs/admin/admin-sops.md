@@ -103,10 +103,11 @@ Every server must already run a version that knows `BETTER_AUTH_PREVIOUS_SECRET`
    - `two_factor.backup_codes`: the person creates new recovery codes in **Account security**.
    - `accounts.access_token` or `accounts.refresh_token`: a stored identity provider token. Sign-in isn't affected, and the token is replaced at the next sign-in through that provider.
    - Everything failed: one of the two secrets is wrong. Correct it before doing anything else.
-7. Wait 12 hours, or your `SESSION_ABSOLUTE_HOURS`. By then every session that still used the old secret has been renewed or has ended. After a suspected exposure, don't wait: people who weren't active since step 4 sign in again, and nothing else is lost.
-8. Remove `BETTER_AUTH_PREVIOUS_SECRET` and restart every server. `config.previous_auth_secret_configured` no longer appears in the start-up log. Sign in once with an authenticator code.
+7. Run `dingodocs reencrypt-auth-secrets --dry-run` once more. It has to report `"reencrypted": 0` four times and `"totalFailed": 0`: nothing stored needs the old secret any more. Otherwise repeat step 5.
+8. Wait 12 hours, or your `SESSION_ABSOLUTE_HOURS`. By then every session that still used the old secret has been renewed or has ended. After a suspected exposure, don't wait: people who weren't active since step 4 sign in again, and nothing else is lost.
+9. Remove `BETTER_AUTH_PREVIOUS_SECRET` and restart every server. `config.previous_auth_secret_configured` no longer appears in the start-up log. Sign in once with an authenticator code.
 
-**Going back:** up to step 7, swap the two values back and restart every server. If step 5 already ran, run it again after that. Both secrets stay accepted, so nobody loses a second factor in either direction. During steps 2 and 3, removing the setting is enough.
+**Going back:** up to step 8, swap the two values back and restart every server. If step 5 already ran, run it again after that. Both secrets stay accepted, so nobody loses a second factor in either direction. During steps 2 and 3, removing the setting is enough.
 
 **Where to set it**
 

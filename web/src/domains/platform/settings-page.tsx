@@ -1251,7 +1251,10 @@ export function SessionLimitsCard({
           </p>
           <p className="mt-1 text-xs text-amber-900">
             New installations default to {defaultIdleLabel} idle and{" "}
-            {defaultAbsLabel} maximum. Switch below when ready, or set{" "}
+            {defaultAbsLabel} maximum.{" "}
+            {policy.canAdoptDefaults
+              ? "Switch below when ready, or set"
+              : "A platform administrator can switch here, or the operator can set"}{" "}
             <code className="font-mono">SESSION_IDLE_MINUTES=15</code> and{" "}
             <code className="font-mono">SESSION_ABSOLUTE_HOURS=12</code> in the
             server environment.
@@ -1270,7 +1273,6 @@ export function SessionLimitsCard({
               </ConfirmButton>
             </form>
           ) : null}
-          <Result state={adopt.state} />
         </div>
       ) : (
         <p className="mt-3 text-xs text-slate-500">
@@ -1280,6 +1282,8 @@ export function SessionLimitsCard({
           server environment.
         </p>
       )}
+      {/* Outside the notice, which disappears after the change. */}
+      <Result state={adopt.state} />
     </section>
   );
 }

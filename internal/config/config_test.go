@@ -307,6 +307,11 @@ func TestSessionLimitsAndPreviousAuthSecretValidation(t *testing.T) {
 			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": "replace-with-at-least-32-random-bytes",
 			"INTEGRATION_ENCRYPTION_KEY": integrationKey,
 		},
+		"prod previous secret equals the encryption key": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": integrationKey,
+			"INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		},
 		"prod duplicate previous secret": {
 			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
 			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": authSecret,

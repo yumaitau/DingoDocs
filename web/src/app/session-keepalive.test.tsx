@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +17,7 @@ import {
   redirectOnAuthError,
   resetPageIdentity,
 } from "@/lib/api";
+import { announceSignOut } from "@/lib/session-activity";
 import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
 import { GroupGuard, idleWarningTime, useIdleLock } from "./guards";
 
@@ -478,6 +485,46 @@ describe("what the server says", () => {
     expect(screen.queryByLabelText("Notes")).toBeNull();
     expect(screen.getByText("Second person")).toBeVisible();
     expect(server.signOuts).toBe(0);
+  });
+});
+
+describe("signing out", () => {
+  it("leaves the other tabs when somebody signs out in one", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await typeNotes("Half a sentence");
+    announceSignOut();
+    await pass(15 * SECOND);
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in");
+    expect(server.signOuts).toBe(0);
+  });
+
+  it("does not open a page again that closed while offline", async () => {
+    const server = fakeServer({ idle: IDLE });
+    await renderGuarded(<Notes />);
+    // The server saw activity later than this browser knows, so its session
+    // outlives the lock.
+    server.expiresAt = Date.now() + 2 * IDLE;
+    server.offline = true;
+    await pass(IDLE + SECOND);
+    expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in?reason=idle");
+    expect(server.alive()).toBe(true);
+    cleanup();
+    server.offline = false;
+    await renderGuarded(<p>Report</p>);
+    await pass(0);
+    expect(screen.queryByText("Report")).toBeNull();
+    expect(server.signOuts).toBe(1);
+  });
+
+  it("opens the page of a later sign-in", async () => {
+    const server = fakeServer();
+    window.localStorage.setItem("dingodocs.pendingSignOut", "an-older-session");
+    await renderGuarded(<p>Report</p>);
+    expect(screen.getByText("Report")).toBeVisible();
+    expect(server.signOuts).toBe(0);
+    expect(window.localStorage.getItem("dingodocs.pendingSignOut")).toBeNull();
   });
 });
 

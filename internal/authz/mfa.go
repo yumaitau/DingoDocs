@@ -35,12 +35,16 @@ type MFADecision struct {
 	Message string `json:"message,omitempty"`
 }
 
-// What a person blocked by the MFA requirement is told when a passkey is
-// involved, because "set up MFA" alone would send them the wrong way.
+// What a person blocked by the MFA requirement is told when a passkey or
+// another organisation's sign-in is involved, because "set up MFA" alone would send them the wrong way.
 const (
 	MFAPasskeyUnverifiedMessage = "Your passkey signed you in without checking a PIN, fingerprint or face, so it does not count as multi-factor authentication. Set a PIN or biometrics for the passkey and sign in with it again, or use an authenticator app: set one up in Account security, or sign in with your password and code if you already have one."
 	MFAPasskeyNotUsedMessage    = "This account has a passkey. Sign out, then sign in with the passkey to continue. If you no longer have it, ask a platform administrator to reset your sign-in methods."
 )
+
+// MFACodeNotAskedMessage is for a sign-in through another organisation's
+// identity provider, which skipped the authenticator code.
+const MFACodeNotAskedMessage = "You signed in through the identity provider of another organisation, which did not ask for the code of your authenticator app. Sign out, then sign in with your password and code to continue here."
 
 // MFAInput mirrors MfaEnforcementInput. GraceDays is the raw JSON value.
 // HasPasskey is true only when the user has a registered passkey AND the live
@@ -457,12 +461,17 @@ where u.id = $1 and o.deleted_at is null limit 1`, userID, organisationID).Scan(
 	passkeyMFA := hasPasskey && method == session.MethodPasskey
 	unverifiedPasskey := method == session.MethodPasskeyUnverified
 	trustedIdP := IsTrustedIdPMFASession(organisationID, policy, prov)
+	// An organisation that trusts its provider lets SAML sign-ins skip the
+	// authenticator code. That is its own decision and proves nothing to others.
+	codeSkipped := method == "saml"
 	decision := DecideMFAEnforcement(MFAInput{
-		MFAMode: mode, Role: role, TwoFactorEnabled: twoFactor && !unverifiedPasskey, HasPasskey: passkeyMFA,
+		MFAMode: mode, Role: role, TwoFactorEnabled: twoFactor && !unverifiedPasskey && !codeSkipped, HasPasskey: passkeyMFA,
 		TrustedIdPMFA: trustedIdP, MFAEnforcedAt: enforcedAt, GraceDays: policy["mfaGracePeriodDays"], Now: now,
 	})
 	if decision.Blocked {
 		switch {
+		case twoFactor && codeSkipped:
+			decision.Message = MFACodeNotAskedMessage
 		case unverifiedPasskey || (hasPasskey && !passkeyCounts):
 			decision.Message = MFAPasskeyUnverifiedMessage
 		case hasPasskey:

@@ -44,7 +44,9 @@ import {
   type KeepaliveRecord,
   noteTyping,
   onSessionEnded,
+  forgetSignOut,
   readKeepalive,
+  rememberSignOut,
   writeKeepalive,
 } from "@/lib/session-activity";
 import type { RouteGroup } from "@/routes/types";
@@ -241,6 +243,10 @@ export function useIdleLock(
       if (broadcast) {
         broadcastIdleLock(Date.now());
         try {
+          const sessionId = client.getQueryData<AppSession | null>(
+            sessionQueryKey,
+          )?.session?.id;
+          rememberSignOut(sessionId);
           if (typeof globalThis.fetch === "function") {
             void Promise.resolve(
               globalThis.fetch("/api/auth/sign-out", {
@@ -250,7 +256,11 @@ export function useIdleLock(
                 body: JSON.stringify({ disableRedirect: true }),
                 keepalive: true,
               }),
-            ).catch(() => {});
+            )
+              .then((response) => {
+                if (response?.ok) forgetSignOut();
+              })
+              .catch(() => {});
           }
         } catch {
           // Best-effort server sign-out; client lock and navigation still run.
@@ -285,6 +295,7 @@ export function useIdleLock(
         leave("/sign-in");
       else if (record.state === "revoked")
         leave("/sign-in?error=session_revoked");
+      else if (record.state === "signed-out") leave("/sign-in");
       else if (record.state === "ended") sessionEnded();
       else if (record.idleSeconds && record.idleSeconds !== idleSeconds) {
         const limit = record.idleSeconds;

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/db"
 	"dingodocs/internal/logx"
@@ -356,8 +357,12 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 		if err := e.mayChangeFactors(ctx, s, false); err != nil {
 			return err
 		}
-		return e.q(ctx).QueryRow(ctx, `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, transports, aaguid, created_at, user_verified)
+		err := e.q(ctx).QueryRow(ctx, `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, transports, aaguid, created_at, user_verified)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`, p.UserID, p.Name, p.PublicKey, p.CredentialID, p.Counter, p.DeviceType, p.BackedUp, p.Transports, p.AAGUID, p.CreatedAt.Time, userVerified).Scan(&p.ID)
+		if err != nil {
+			return err
+		}
+		return e.auditPasskey(ctx, c, "authentication.passkey.added", p, map[string]any{"userVerified": userVerified})
 	})
 	if err != nil {
 		if db.IsUniqueViolation(err) {
@@ -533,6 +538,23 @@ func (e *Engine) ownedPasskey(c *rc, forbidden func() *baError) (*passkeyRow, er
 	return &list[0], nil
 }
 
+// auditPasskey records a change of the person's passkeys in the same step, in
+// every organisation they belong to.
+func (e *Engine) auditPasskey(ctx context.Context, c *rc, action string, p passkeyRow, meta map[string]any) error {
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	if p.Name != nil {
+		meta["name"] = *p.Name
+	}
+	if p.DeviceType != nil {
+		meta["deviceType"] = *p.DeviceType
+	}
+	return e.d.Audit.RecordAuthentication(ctx, audit.MetaFrom(c.r), p.UserID, audit.Event{
+		ActorID: p.UserID, Action: action, TargetType: "passkey", TargetID: p.ID, Metadata: meta,
+	})
+}
+
 func (e *Engine) passkeyDelete(c *rc) (any, error) {
 	s, err := c.requireSession()
 	if err != nil {
@@ -550,8 +572,20 @@ func (e *Engine) passkeyDelete(c *rc) (any, error) {
 	}
 	var otherDeleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if _, err := e.q(ctx).Exec(ctx, `delete from passkeys where id = $1 and user_id = $2`, p.ID, p.UserID); err != nil {
+		if err := e.lockSession(ctx, p.UserID, s.Session.Token); err != nil {
 			return err
+		}
+		if err := e.mayChangeFactors(ctx, s, false); err != nil {
+			return err
+		}
+		tag, err := e.q(ctx).Exec(ctx, `delete from passkeys where id = $1 and user_id = $2`, p.ID, p.UserID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() > 0 {
+			if err := e.auditPasskey(ctx, c, "authentication.passkey.removed", *p, nil); err != nil {
+				return err
+			}
 		}
 		rows, err := e.q(ctx).Query(ctx, `delete from sessions where (user_id = $1 or lower(impersonated_by) = lower($1::text)) and token <> $2 returning `+sessionColumns, p.UserID, s.Session.Token)
 		if err != nil {
