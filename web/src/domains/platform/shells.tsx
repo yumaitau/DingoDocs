@@ -49,8 +49,8 @@ import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import {
   markSigningOut,
   sessionQueryKey,
+  useLoadedSession,
   useOptionalSessionRole,
-  useSession,
 } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { getDictionary } from "./i18n";
@@ -477,7 +477,7 @@ type InboxPayload = { notifications?: InboxItem[]; unreadCount?: number };
 
 function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   const navigate = useNavigate();
-  const mfaBlocked = useSession().data?.mfa?.blocked === true;
+  const mfaBlocked = useLoadedSession()?.mfa?.blocked === true;
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const hasLoadedRef = useRef(false);

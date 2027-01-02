@@ -141,15 +141,19 @@ export function useRefreshSession() {
 }
 
 /**
- * Reads the active organisation role from context or the session cache without
- * issuing a network request. Returns undefined when no session is loaded.
+ * Reads the session from context or the cache without ever asking the server.
+ * The shells use this: a query of their own would refetch on reconnect, and an
+ * expired session would then replace a page that holds unsaved text.
  */
-export function useOptionalSessionRole(): string | undefined {
+export function useLoadedSession(): AppSession | null | undefined {
   const fromContext = useContext(SessionContext);
   const client = useQueryClient();
-  const session =
-    fromContext !== undefined
-      ? fromContext
-      : client.getQueryData<AppSession | null>(sessionQueryKey);
-  return session?.organisation?.role;
+  return fromContext !== undefined
+    ? fromContext
+    : client.getQueryData<AppSession | null>(sessionQueryKey);
+}
+
+/** The active organisation role; undefined when no session is loaded. */
+export function useOptionalSessionRole(): string | undefined {
+  return useLoadedSession()?.organisation?.role;
 }
