@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strings"
 
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
@@ -33,9 +34,33 @@ func SymmetricEncrypt(secret, data string) (string, error) {
 
 var errDecrypt = errors.New("invalid ciphertext")
 
-// SymmetricDecrypt mirrors symmetricDecrypt with a string key.
+const minEncryptedHexLen = (chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead) * 2
+
+func unwrapVersionedCiphertext(data string) (string, bool) {
+	if !strings.HasPrefix(data, "$ba$") {
+		return data, true
+	}
+	ver, rest, found := strings.Cut(data[4:], "$")
+	if !found || ver == "" || rest == "" {
+		return "", false
+	}
+	for i := 0; i < len(ver); i++ {
+		c := ver[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') {
+			return "", false
+		}
+	}
+	return rest, true
+}
+
+// SymmetricDecrypt mirrors symmetricDecrypt with a string key (supporting bare
+// hex ciphertexts and Better Auth "$ba$<version>$<hex>" envelopes).
 func SymmetricDecrypt(secret, data string) (string, error) {
-	raw, err := hex.DecodeString(data)
+	hexPayload, ok := unwrapVersionedCiphertext(data)
+	if !ok {
+		return "", errDecrypt
+	}
+	raw, err := hex.DecodeString(hexPayload)
 	if err != nil {
 		return "", errDecrypt
 	}
@@ -52,6 +77,46 @@ func SymmetricDecrypt(secret, data string) (string, error) {
 		return "", errDecrypt
 	}
 	return string(plain), nil
+}
+
+// SymmetricDecryptAny tries each non-empty secret in order and returns the
+// plaintext and 0-based index of the matching secret.
+func SymmetricDecryptAny(secrets []string, data string) (string, int, error) {
+	var lastErr error
+	for idx, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		plain, err := SymmetricDecrypt(secret, data)
+		if err == nil {
+			return plain, idx, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errDecrypt
+	}
+	return "", -1, lastErr
+}
+
+// decryptPurposeAny decrypts data encrypted with DerivePurposeKey(secret, purpose)
+// across all configured auth secrets.
+func decryptPurposeAny(secrets []string, purpose, data string) (string, int, error) {
+	var lastErr error
+	for idx, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		plain, err := SymmetricDecrypt(DerivePurposeKey(secret, purpose), data)
+		if err == nil {
+			return plain, idx, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errDecrypt
+	}
+	return "", -1, lastErr
 }
 
 // DerivePurposeKey mirrors better-auth/crypto/purpose derivePurposeKey for a
@@ -87,11 +152,22 @@ func encryptToken(secret, token string) (string, error) {
 // decryptToken mirrors decryptOAuthToken: values that don't look encrypted
 // (legacy plaintext rows) are returned unchanged.
 func decryptToken(secret, token string) (string, error) {
+	plain, _, _, err := decryptTokenAny([]string{secret}, token)
+	return plain, err
+}
+
+// decryptTokenAny decrypts an OAuth token using an ordered secret list.
+// Legacy plaintext tokens return (token, 0, false, nil).
+func decryptTokenAny(secrets []string, token string) (string, int, bool, error) {
 	if token == "" {
-		return token, nil
+		return token, 0, false, nil
 	}
-	if !(len(token) >= 4 && token[:4] == "$ba$") && !(len(token)%2 == 0 && likelyEncrypted.MatchString(token)) {
-		return token, nil
+	if !strings.HasPrefix(token, "$ba$") && !(len(token) >= minEncryptedHexLen && len(token)%2 == 0 && likelyEncrypted.MatchString(token)) {
+		return token, 0, false, nil
 	}
-	return SymmetricDecrypt(secret, token)
+	plain, idx, err := SymmetricDecryptAny(secrets, token)
+	if err != nil {
+		return "", -1, true, err
+	}
+	return plain, idx, true, nil
 }

@@ -52,6 +52,15 @@ type SettingsData = {
   dataRegion: string;
   mfaMode: string | null;
   mfaGracePeriodDays: number | null;
+  sessionPolicy?: {
+    idleSeconds: number;
+    absoluteSeconds: number;
+    source: string;
+    envOverride: boolean;
+    defaultIdleSeconds: number;
+    defaultAbsoluteSeconds: number;
+    canAdoptDefaults: boolean;
+  };
   jira: {
     configured: boolean;
     defaultEnabled?: boolean;
@@ -75,6 +84,8 @@ type SettingsData = {
     jitProvisioning: boolean;
     allowIdpInitiated: boolean;
     idpEnforcesMfa: boolean;
+    /** Set for OIDC by an earlier version, where it had no effect. */
+    idpMfaNeedsSaving?: boolean;
   };
 };
 
@@ -226,9 +237,11 @@ export default function SettingsPage() {
         <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Multi-factor authentication</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Require an authenticator app. Members in scope without one are sent
-            to account security once the grace period ends; 0 days enforces
-            immediately.
+            Require multi-factor authentication. Members in scope satisfy the
+            rule with a registered passkey, an authenticator app, or a sign-in
+            from a trusted identity provider with &ldquo;IdP enforces MFA&rdquo;
+            enabled. Others are sent to account security once the grace period
+            ends; 0 days enforces immediately.
           </p>
           <div className="mt-4">
             <MfaPolicyForm
@@ -238,6 +251,10 @@ export default function SettingsPage() {
             />
           </div>
         </section>
+
+        {data.sessionPolicy ? (
+          <SessionLimitsCard policy={data.sessionPolicy} />
+        ) : null}
 
         <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Personal account security</h2>
@@ -605,6 +622,7 @@ export default function SettingsPage() {
               jitProvisioning={data.sso.jitProvisioning}
               allowIdpInitiated={data.sso.allowIdpInitiated}
               idpEnforcesMfa={data.sso.idpEnforcesMfa}
+              idpMfaNeedsSaving={data.sso.idpMfaNeedsSaving}
               expectedUpdatedAt={data.organisationUpdatedAt}
             />
           </div>
@@ -1005,6 +1023,7 @@ export function SsoPolicyForm({
   jitProvisioning,
   allowIdpInitiated,
   idpEnforcesMfa,
+  idpMfaNeedsSaving,
   expectedUpdatedAt,
 }: {
   protocol?: "oidc" | "saml";
@@ -1019,6 +1038,7 @@ export function SsoPolicyForm({
   jitProvisioning?: boolean;
   allowIdpInitiated?: boolean;
   idpEnforcesMfa?: boolean;
+  idpMfaNeedsSaving?: boolean;
   expectedUpdatedAt?: string;
 }) {
   const { baseline, markDirty, resetBaseline } =
@@ -1146,8 +1166,14 @@ export function SsoPolicyForm({
           name="idpEnforcesMfa"
           defaultChecked={idpEnforcesMfa}
           label="IdP enforces MFA"
-          hint="Let people with an authenticator app sign in through SAML without their DingoDocs code. Turn on only if your IdP requires MFA for this app."
+          hint="Count sign-ins from this identity provider as MFA-verified (and skip a second DingoDocs authenticator prompt during SAML sign-in). Turn on only if your IdP enforces MFA for this app."
         />
+        {idpMfaNeedsSaving ? (
+          <p className="text-sm text-amber-800">
+            <strong>IdP enforces MFA</strong> has no effect for OIDC yet. Save
+            these settings to switch it on.
+          </p>
+        ) : null}
         <label className="block text-sm font-medium">
           SCIM group → role JSON
           <textarea
@@ -1172,6 +1198,89 @@ export function SsoPolicyForm({
       </form>
       <Result state={save.state} />
     </div>
+  );
+}
+
+function formatPolicyDuration(seconds: number): string {
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600;
+    return hours === 1 ? "1 hour" : `${hours} hours`;
+  }
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  }
+  return `${seconds} seconds`;
+}
+
+export function SessionLimitsCard({
+  policy,
+}: {
+  policy: NonNullable<SettingsData["sessionPolicy"]>;
+}) {
+  const adopt = useStateAction(A("adopt-default-session-limits"), queryKey, {
+    alsoInvalidate: [sessionQueryKey],
+  });
+  const idleLabel = formatPolicyDuration(policy.idleSeconds);
+  const absLabel = formatPolicyDuration(policy.absoluteSeconds);
+  const defaultIdleLabel = formatPolicyDuration(policy.defaultIdleSeconds);
+  const defaultAbsLabel = formatPolicyDuration(policy.defaultAbsoluteSeconds);
+  const sourceLabel = policy.envOverride
+    ? "Configured via environment variables (SESSION_IDLE_MINUTES / SESSION_ABSOLUTE_HOURS)"
+    : policy.source === "legacy_preserved"
+      ? "Preserved from existing installation"
+      : policy.source === "new_install_default"
+        ? "New installation default"
+        : "Configured for this installation";
+  return (
+    <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
+      <h2 className="font-semibold">Session limits</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        Browser sessions end after <strong>{idleLabel}</strong> without human
+        activity and after <strong>{absLabel}</strong> at the latest.
+      </p>
+      <p className="mt-2 text-xs text-slate-500">Source: {sourceLabel}.</p>
+      {policy.source === "legacy_preserved" ? (
+        <div
+          role="status"
+          className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          <p className="font-medium">
+            This installation kept the earlier {idleLabel} idle / {absLabel}{" "}
+            maximum limits.
+          </p>
+          <p className="mt-1 text-xs text-amber-900">
+            New installations default to {defaultIdleLabel} idle and{" "}
+            {defaultAbsLabel} maximum. Switch below when ready, or set{" "}
+            <code className="font-mono">SESSION_IDLE_MINUTES=15</code> and{" "}
+            <code className="font-mono">SESSION_ABSOLUTE_HOURS=12</code> in the
+            server environment.
+          </p>
+          {policy.canAdoptDefaults ? (
+            <form onSubmit={adopt.onSubmit} className="mt-3">
+              <ConfirmButton
+                variant="secondary"
+                size="sm"
+                disabled={adopt.pending}
+                title="Adopt 15-minute idle session limit?"
+                description="Active browser sessions across this installation will lock and expire after 15 minutes without human activity (12 hours maximum). People currently signed in will keep working until they are idle for 15 minutes."
+                confirmLabel="Switch to 15-minute idle limit"
+              >
+                {adopt.pending ? "Updating…" : "Switch to 15-minute idle limit"}
+              </ConfirmButton>
+            </form>
+          ) : null}
+          <Result state={adopt.state} />
+        </div>
+      ) : (
+        <p className="mt-3 text-xs text-slate-500">
+          To customise these values, set{" "}
+          <code className="font-mono">SESSION_IDLE_MINUTES</code> and{" "}
+          <code className="font-mono">SESSION_ABSOLUTE_HOURS</code> in the
+          server environment.
+        </p>
+      )}
+    </section>
   );
 }
 

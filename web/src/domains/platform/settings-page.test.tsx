@@ -899,4 +899,118 @@ describe("settings page member roles", () => {
       ]),
     );
   });
+
+  it("renders Session limits warning for legacy_preserved installs and adopts 15-minute defaults", async () => {
+    let adopted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/platform/settings") {
+          return json({
+            organisationName: "Redbank Security",
+            userId: "owner-1",
+            grantableRoles: ["organisation_owner", "consultant"],
+            members: [],
+            pendingInvitations: [],
+            retentionPreview: [],
+            retentionBytesLabel: "0",
+            activeHolds: [],
+            dataRegion: "ap-southeast-2",
+            mfaMode: "all_users_required",
+            mfaGracePeriodDays: 0,
+            sessionPolicy: adopted
+              ? {
+                  idleSeconds: 900,
+                  absoluteSeconds: 43200,
+                  source: "configured",
+                  envOverride: false,
+                  defaultIdleSeconds: 900,
+                  defaultAbsoluteSeconds: 43200,
+                  canAdoptDefaults: false,
+                }
+              : {
+                  idleSeconds: 28800,
+                  absoluteSeconds: 43200,
+                  source: "legacy_preserved",
+                  envOverride: false,
+                  defaultIdleSeconds: 900,
+                  defaultAbsoluteSeconds: 43200,
+                  canAdoptDefaults: true,
+                },
+            jira: { configured: false },
+            scimDomains: [],
+            saml: {
+              entityId: "https://app.example.invalid/saml/redbank",
+              acsUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/acs",
+              metadataUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/metadata",
+              loginUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/login",
+            },
+            sso: {
+              protocol: null,
+              issuer: null,
+              clientId: null,
+              entryPoint: null,
+              hasCertificate: false,
+              scimGroupRolesJson: null,
+              groupRolesJson: null,
+              emailAttribute: null,
+              groupsAttribute: null,
+              jitProvisioning: false,
+              allowIdpInitiated: false,
+              idpEnforcesMfa: true,
+              idpMfaNeedsSaving: !adopted,
+            },
+          });
+        }
+        if (url === "/api/app/platform/adopt-default-session-limits") {
+          adopted = true;
+          return json({
+            ok: true,
+            data: {
+              message:
+                "Session limits updated to 15 minutes idle and 12 hours maximum.",
+            },
+          });
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Session limits")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /This installation kept the earlier 8 hours idle \/ 12 hours maximum limits/,
+      ),
+    ).toBeInTheDocument();
+
+    expect(screen.getByText(/has no effect for OIDC yet/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to 15-minute idle limit" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Adopt 15-minute idle session limit?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Switch to 15-minute idle limit",
+      }),
+    );
+
+    await waitFor(() => expect(adopted).toBe(true));
+    expect(await screen.findByText(/15 minutes/)).toBeInTheDocument();
+  });
 });

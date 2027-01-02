@@ -55,6 +55,13 @@ type OAuthProvider interface {
 	ID() string
 	// Issuer is the discovered issuer (generic OIDC); "" for social providers.
 	Issuer() string
+	// SessionIssuer is the issuer recorded in session provenance (including
+	// Google's OIDC issuer); "" for non-OIDC social providers like GitHub.
+	SessionIssuer() string
+	// ClientID is the OAuth client identifier recorded in session provenance.
+	ClientID() string
+	// AuthMethod is "oidc" for OIDC providers and "oauth" for plain OAuth2.
+	AuthMethod() string
 	RequiresIDTokenNonce() bool
 	AuthorizationURL(ctx context.Context, p AuthURLParams) (string, error)
 	ExchangeCode(ctx context.Context, code, codeVerifier, redirectURI string) (*OAuthTokens, error)
@@ -475,6 +482,9 @@ func newGoogle(cfg ProviderConfig, h *oauthHTTP) *googleProvider {
 
 func (g *googleProvider) ID() string                 { return "google" }
 func (g *googleProvider) Issuer() string             { return "" }
+func (g *googleProvider) SessionIssuer() string      { return "https://accounts.google.com" }
+func (g *googleProvider) ClientID() string           { return g.cfg.ClientID }
+func (g *googleProvider) AuthMethod() string         { return "oidc" }
 func (g *googleProvider) RequiresIDTokenNonce() bool { return false }
 func (g *googleProvider) SupportsIDToken() bool      { return true }
 
@@ -543,6 +553,9 @@ func newGitHub(cfg ProviderConfig, h *oauthHTTP) *githubProvider {
 
 func (g *githubProvider) ID() string                 { return "github" }
 func (g *githubProvider) Issuer() string             { return "" }
+func (g *githubProvider) SessionIssuer() string      { return "" }
+func (g *githubProvider) ClientID() string           { return g.cfg.ClientID }
+func (g *githubProvider) AuthMethod() string         { return "oauth" }
 func (g *githubProvider) RequiresIDTokenNonce() bool { return false }
 func (g *githubProvider) SupportsIDToken() bool      { return false }
 func (g *githubProvider) VerifyIDToken(context.Context, string, string) bool {
@@ -703,8 +716,16 @@ func buildGeneric(ctx context.Context, cfg ProviderConfig, h *oauthHTTP) (*gener
 	return g, nil
 }
 
-func (g *genericProvider) ID() string                 { return g.cfg.ID }
-func (g *genericProvider) Issuer() string             { return g.issuer }
+func (g *genericProvider) ID() string            { return g.cfg.ID }
+func (g *genericProvider) Issuer() string        { return g.issuer }
+func (g *genericProvider) SessionIssuer() string { return g.issuer }
+func (g *genericProvider) ClientID() string      { return g.cfg.ClientID }
+func (g *genericProvider) AuthMethod() string {
+	if g.isOIDC || g.issuer != "" || g.cfg.Kind == "entra" {
+		return "oidc"
+	}
+	return "oauth"
+}
 func (g *genericProvider) RequiresIDTokenNonce() bool { return g.id != nil }
 func (g *genericProvider) SupportsIDToken() bool      { return g.id != nil }
 

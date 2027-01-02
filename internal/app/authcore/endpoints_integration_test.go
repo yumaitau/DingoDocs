@@ -133,10 +133,15 @@ func TestSessionEndpoints(t *testing.T) {
 		t.Fatal("signed out list", r.status)
 	}
 	// list-sessions needs a fresh session (freshAge 1 day).
-	_, _ = h.pool.Exec(context.Background(), `update sessions set created_at = now() - interval '2 days' where token = $1`, tokenOf("device-c"))
+	// Only the longest possible limit (24 hours) lets a session get that old.
+	before := h.deps.Sessions.Limits()
+	h.deps.Sessions.SetLimits(24*time.Hour, 24*time.Hour, "configured", true)
+	_, _ = h.pool.Exec(context.Background(), `update sessions set created_at = now() - interval '24 hours 20 seconds',
+ expires_at = now() + interval '30 seconds', absolute_expires_at = now() + interval '30 seconds' where token = $1`, tokenOf("device-c"))
 	if r := cdev.do("GET", "/api/auth/list-sessions", nil, nil); r.status != 403 || r.body["code"] != "SESSION_NOT_FRESH" {
 		t.Fatal("fresh", r.status, r.raw)
 	}
+	h.deps.Sessions.SetLimits(time.Duration(before.IdleSeconds)*time.Second, time.Duration(before.AbsoluteSeconds)*time.Second, before.Source, false)
 
 	// revoke-session: another user's token is ignored (still 200), own works.
 	strangerSessions := s.do("GET", "/api/auth/list-sessions", nil, nil)

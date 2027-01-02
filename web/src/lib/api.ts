@@ -8,6 +8,8 @@
  * {"message"} bodies instead; ApiError normalises both.
  */
 
+import { holdSession, keepPageAfterSessionEnd } from "./session-activity";
+
 export const ACTION_HEADER = "X-DingoDocs-Action";
 
 // Who this page was opened as. Cookies are shared between tabs, so without it
@@ -102,13 +104,20 @@ export async function apiFetch(path: string, options: RequestOptions = {}) {
     finalHeaders.set("Content-Type", "application/json");
     payload = JSON.stringify(body);
   }
-  const response = await fetch(buildUrl(path, query), {
-    ...rest,
-    method,
-    headers: finalHeaders,
-    body: payload,
-    credentials: "same-origin",
-  });
+  // A save or an upload counts as activity for as long as it runs.
+  const release = SAFE.has(method) ? undefined : holdSession();
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path, query), {
+      ...rest,
+      method,
+      headers: finalHeaders,
+      body: payload,
+      credentials: "same-origin",
+    });
+  } finally {
+    release?.();
+  }
   if (!response.ok) {
     let parsed: ApiErrorBody | null = null;
     try {
@@ -234,10 +243,20 @@ export const browserNavigation = {
   },
 };
 
-/** Redirects the browser when an action fails auth or MFA; returns true if handled. */
+/**
+ * Redirects the browser when an action fails auth or MFA; returns true if
+ * handled. When the session ended and the page holds unsaved input, the page
+ * stays open and says so instead.
+ */
 export function redirectOnAuthError(error: unknown): boolean {
   const target = authRedirectForError(error);
   if (!target) return false;
+  if (
+    error instanceof ApiError &&
+    error.status === 401 &&
+    keepPageAfterSessionEnd()
+  )
+    return true;
   browserNavigation.assign(target);
   return true;
 }

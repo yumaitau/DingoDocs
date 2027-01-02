@@ -279,6 +279,21 @@ func TestInternalJobRunValidationAndUTF8Truncation(t *testing.T) {
 	// Stop is safe to call on nil deps or when no job runtime was started.
 	Stop(nil, time.Second)
 	Stop(svc.D, time.Second)
+
+	// Dual-secret rotation: internal job token signed with BETTER_AUTH_PREVIOUS_SECRET is accepted.
+	rotSvc := serviceWithEnv(map[string]string{
+		"BETTER_AUTH_SECRET":          "new-internal-job-secret-1234567890",
+		"BETTER_AUTH_PREVIOUS_SECRET": "old-internal-job-secret-1234567890",
+	})
+	if !rotSvc.verifyInternalToken("Bearer " + jobs.InternalJobToken("new-internal-job-secret-1234567890")) {
+		t.Fatal("primary secret internal job token must verify")
+	}
+	if !rotSvc.verifyInternalToken("Bearer " + jobs.InternalJobToken("old-internal-job-secret-1234567890")) {
+		t.Fatal("previous secret internal job token must verify during rotation")
+	}
+	if rotSvc.verifyInternalToken("Bearer " + jobs.InternalJobToken("unrelated-secret-12345678901234567")) {
+		t.Fatal("unrelated secret internal job token must be refused")
+	}
 }
 
 func TestVerifyWebhookSignatureOverflowSafe(t *testing.T) {

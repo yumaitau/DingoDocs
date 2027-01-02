@@ -61,6 +61,7 @@ func Register(r app.Router, d *app.Deps) error {
 	post("verify-scim-domain", h.verifySCIMDomain)
 	post("remove-scim-domain", h.removeSCIMDomain)
 	post("save-sso-policy", h.saveSSOPolicy)
+	post("adopt-default-session-limits", h.adoptDefaultSessionLimits)
 
 	registerRetentionJobs(d)
 	return nil

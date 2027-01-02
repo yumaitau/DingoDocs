@@ -148,6 +148,23 @@ func TestSIEMOutageLosesNothing(t *testing.T) {
 	}
 }
 
+// A receiver that is just starting may refuse a good event once or twice.
+func TestSIEMRefusalAfterAnOutageIsNotTheEnd(t *testing.T) {
+	o := newOutage(t)
+	o.receiver.status = 503
+	o.runUntil(o.now.Add(24 * time.Hour))
+	o.receiver.status, o.receiver.tries = http.StatusBadRequest, 0
+	for o.receiver.tries < 3*(siemRejectedAttempts-1) {
+		o.runUntil(o.now.Add(time.Hour))
+	}
+	if given := o.count("dead_letter"); given != 0 {
+		t.Fatalf("%d events were given up after %d refusals each", given, siemRejectedAttempts-1)
+	}
+	o.receiver.status = 0
+	o.runUntil(o.now.Add(2 * time.Hour))
+	o.wantEachOnce()
+}
+
 func TestSIEMGivenUpEventsCanBeSentAgain(t *testing.T) {
 	o := newOutage(t)
 	other := seedTestOrg(t, o.logger.DB)
@@ -236,11 +253,19 @@ func TestRecordStoresTextPostgreSQLWouldRefuse(t *testing.T) {
 		})
 	}
 	long := strings.Repeat("é", 50_000)
+	// Varied text, which the index can't compress.
+	var varied strings.Builder
+	for i := range 4_000 {
+		varied.WriteRune(rune(0x4e00 + (i*7919+i*i*31)%20_000))
+	}
+	if err := logger.Record(ctx, RequestMeta{}, Event{OrganisationID: org, Action: "varied.test", TargetType: "t", TargetID: varied.String()}); err != nil {
+		t.Fatal(err)
+	}
 	if err := logger.Record(ctx, RequestMeta{UserAgent: long}, Event{OrganisationID: org, Action: "long.test", TargetType: "t", TargetID: long, Metadata: map[string]any{"text": long}}); err != nil {
 		t.Fatal(err)
 	}
 	var target, text int
-	if err := database.Pool.QueryRow(ctx, `select length(target_id), length(metadata->>'text') from audit_events where organisation_id = $1 and action = 'long.test'`, org).Scan(&target, &text); err != nil || target != maxColumnText || text != maxMetadataText {
+	if err := database.Pool.QueryRow(ctx, `select octet_length(target_id), length(metadata->>'text') from audit_events where organisation_id = $1 and action = 'long.test'`, org).Scan(&target, &text); err != nil || target > maxColumnBytes || target < maxColumnBytes-4 || text != maxMetadataText {
 		t.Errorf("lengths %d and %d, %v", target, text, err)
 	}
 }

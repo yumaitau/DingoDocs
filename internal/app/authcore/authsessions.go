@@ -41,12 +41,26 @@ func (a authSessions) CreateSession(ctx context.Context, r *http.Request, in app
 	if in.TrustsIdPMFA != nil {
 		trusts = func() (bool, error) { return in.TrustsIdPMFA(ctx) }
 	}
-	s, err := a.e.createSessionFor(ctx, r, in.UserID, in.Path, trusts, createSessionOpts{dontRemember: in.DontRemember})
+	s, err := a.e.createSessionFor(ctx, r, in.UserID, in.Path, trusts, createSessionOpts{
+		dontRemember:   in.DontRemember,
+		authMethod:     in.AuthMethod,
+		authProviderID: in.AuthProviderID,
+		authIssuer:     in.AuthIssuer,
+		authClientID:   in.AuthClientID,
+		authTenant:     in.AuthTenant,
+	})
 	if err != nil {
 		return nil, hookError(err)
 	}
-	return &session.Session{ID: s.ID, UserID: s.UserID, Token: s.Token, ExpiresAt: s.ExpiresAt, IPAddress: s.IPAddress,
-		UserAgent: s.UserAgent, ImpersonatedBy: s.ImpersonatedBy, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}, nil
+	return &session.Session{
+		ID: s.ID, UserID: s.UserID, Token: s.Token, ExpiresAt: s.ExpiresAt,
+		AbsoluteExpiresAt: s.AbsoluteExpiresAt, IPAddress: s.IPAddress,
+		UserAgent: s.UserAgent, ImpersonatedBy: s.ImpersonatedBy,
+		AuthMethod: s.AuthMethod, AuthProviderID: s.AuthProviderID,
+		AuthIssuer: s.AuthIssuer, AuthClientID: s.AuthClientID,
+		AuthTenant: s.AuthTenant, IdleLimitSeconds: s.IdleLimitSeconds,
+		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+	}, nil
 }
 
 func (a authSessions) DeleteSessionByToken(ctx context.Context, r *http.Request, token string) error {

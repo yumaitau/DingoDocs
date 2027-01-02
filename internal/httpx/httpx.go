@@ -349,6 +349,19 @@ func CleanText(s string, max int) string {
 	return s
 }
 
+// CleanBytes is CleanText with a limit in bytes, for indexed columns.
+func CleanBytes(s string, max int) string {
+	s = CleanText(s, max)
+	if len(s) <= max {
+		return s
+	}
+	end := max - len("…")
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "…"
+}
+
 // MaxUserAgentLen is the number of characters stored of a User-Agent header.
 const MaxUserAgentLen = 512
 

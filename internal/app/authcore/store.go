@@ -81,6 +81,12 @@ type sessionRow struct {
 	IPAddress         *string
 	UserAgent         *string
 	ImpersonatedBy    *string
+	AuthMethod        *string
+	AuthProviderID    *string
+	AuthIssuer        *string
+	AuthClientID      *string
+	AuthTenant        *string
+	IdleLimitSeconds  *int
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
@@ -105,8 +111,15 @@ func (s sessionRow) out() sessionOut {
 }
 
 func sessionFromResult(s session.Session) sessionRow {
-	return sessionRow{ID: s.ID, UserID: s.UserID, Token: s.Token, ExpiresAt: s.ExpiresAt, IPAddress: s.IPAddress,
-		UserAgent: s.UserAgent, ImpersonatedBy: s.ImpersonatedBy, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+	return sessionRow{
+		ID: s.ID, UserID: s.UserID, Token: s.Token, ExpiresAt: s.ExpiresAt,
+		AbsoluteExpiresAt: s.AbsoluteExpiresAt, IPAddress: s.IPAddress,
+		UserAgent: s.UserAgent, ImpersonatedBy: s.ImpersonatedBy,
+		AuthMethod: s.AuthMethod, AuthProviderID: s.AuthProviderID,
+		AuthIssuer: s.AuthIssuer, AuthClientID: s.AuthClientID,
+		AuthTenant: s.AuthTenant, IdleLimitSeconds: s.IdleLimitSeconds,
+		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+	}
 }
 
 const userColumns = `id, name, email, email_verified, image, time_zone, two_factor_enabled, role, banned, ban_reason, ban_expires, disabled_at, created_at, updated_at`
@@ -190,11 +203,24 @@ func (e *Engine) updatePassword(ctx context.Context, userID, hash string) error 
 
 type createSessionOpts struct {
 	dontRemember      bool
-	override          *sessionRow // copies ip/ua/impersonatedBy (createSession override)
+	override          *sessionRow // copies ip/ua/impersonatedBy/provenance (createSession override)
 	impersonatedBy    *string
 	createdAt         *time.Time
 	expiresAt         *time.Time
 	absoluteExpiresAt *time.Time
+	authMethod        string
+	authProviderID    string
+	authIssuer        string
+	authClientID      string
+	authTenant        string
+}
+
+func nullableText(v string) *string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil
+	}
+	return &v
 }
 
 func isImpersonatedSession(s *session.Result) bool {
@@ -298,13 +324,15 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 		ip = rateLimitIPOrEmpty(r, e)
 		ua = httpx.UserAgent(r)
 	}
-	s := sessionRow{UserID: userID, Token: session.GenerateID(32), CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(session.ExpiresIn)}
-	if o.dontRemember {
-		s.ExpiresAt = now.Add(24 * time.Hour)
-	}
 	ipPtr, uaPtr := &ip, &ua
+	s := sessionRow{
+		UserID: userID, Token: session.GenerateID(32), CreatedAt: now, UpdatedAt: now,
+	}
 	if o.override != nil {
 		ipPtr, uaPtr, s.ImpersonatedBy = o.override.IPAddress, o.override.UserAgent, o.override.ImpersonatedBy
+		s.AuthMethod, s.AuthProviderID = o.override.AuthMethod, o.override.AuthProviderID
+		s.AuthIssuer, s.AuthClientID = o.override.AuthIssuer, o.override.AuthClientID
+		s.AuthTenant = o.override.AuthTenant
 		if !o.override.AbsoluteExpiresAt.IsZero() && (o.absoluteExpiresAt == nil || o.absoluteExpiresAt.After(o.override.AbsoluteExpiresAt)) {
 			abs := o.override.AbsoluteExpiresAt
 			o.absoluteExpiresAt = &abs
@@ -316,13 +344,62 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 			}
 		}
 	}
+	if o.authMethod != "" {
+		s.AuthMethod = nullableText(o.authMethod)
+		// Changing authMethod on a replaced session clears inherited IdP
+		// provenance unless explicitly supplied on this call.
+		s.AuthProviderID = nil
+		s.AuthIssuer = nil
+		s.AuthClientID = nil
+		s.AuthTenant = nil
+	}
+	if o.authProviderID != "" {
+		s.AuthProviderID = nullableText(o.authProviderID)
+	}
+	if o.authIssuer != "" {
+		s.AuthIssuer = nullableText(o.authIssuer)
+	}
+	if o.authClientID != "" {
+		s.AuthClientID = nullableText(o.authClientID)
+	}
+	if o.authTenant != "" {
+		s.AuthTenant = nullableText(o.authTenant)
+	}
 	if o.impersonatedBy != nil {
 		s.ImpersonatedBy = o.impersonatedBy
 	}
-	if o.expiresAt != nil {
-		s.ExpiresAt = *o.expiresAt
+	// A replacement never outlives the limits of the session it replaces.
+	idle := e.d.Sessions.SpanFor(o.dontRemember)
+	if o.override != nil {
+		idle = e.d.Sessions.SpanOf(session.Session{IdleLimitSeconds: o.override.IdleLimitSeconds}, o.dontRemember)
 	}
+	idleSeconds := int(idle / time.Second)
+	s.IdleLimitSeconds = &idleSeconds
+	abs := e.d.Sessions.Absolute()
+	absExpires := now.Add(abs)
+	if o.absoluteExpiresAt != nil && o.absoluteExpiresAt.Before(absExpires) {
+		absExpires = *o.absoluteExpiresAt
+	}
+	expires := now.Add(idle)
+	if o.expiresAt != nil {
+		expires = *o.expiresAt
+	}
+	if expires.After(absExpires) {
+		expires = absExpires
+	}
+	s.ExpiresAt = expires
+	s.AbsoluteExpiresAt = absExpires
 	if s.ImpersonatedBy != nil && *s.ImpersonatedBy != "" {
+		// Impersonation sessions never inherit IdP MFA provenance and always
+		// stay capped at a fixed 1-hour limit without extension across replacements.
+		impersonation := "impersonation"
+		s.AuthMethod = &impersonation
+		s.AuthProviderID = nil
+		s.AuthIssuer = nil
+		s.AuthClientID = nil
+		s.AuthTenant = nil
+		s.IdleLimitSeconds = nil
+
 		maxExp := now.Add(time.Hour)
 		if s.ExpiresAt.After(maxExp) {
 			s.ExpiresAt = maxExp
@@ -330,20 +407,15 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 		if o.absoluteExpiresAt != nil && s.ExpiresAt.After(*o.absoluteExpiresAt) {
 			s.ExpiresAt = *o.absoluteExpiresAt
 		}
-		if o.absoluteExpiresAt == nil || o.absoluteExpiresAt.After(s.ExpiresAt) {
-			abs := s.ExpiresAt
-			o.absoluteExpiresAt = &abs
+		if s.AbsoluteExpiresAt.After(s.ExpiresAt) {
+			s.AbsoluteExpiresAt = s.ExpiresAt
 		}
 	}
 	s.IPAddress, s.UserAgent = ipPtr, uaPtr
-	if o.absoluteExpiresAt != nil {
-		s.AbsoluteExpiresAt = *o.absoluteExpiresAt
-		err = e.q(ctx).QueryRow(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`, userID, s.Token, s.ExpiresAt, s.AbsoluteExpiresAt, s.IPAddress, s.UserAgent, s.ImpersonatedBy, now).Scan(&s.ID)
-	} else {
-		err = e.q(ctx).QueryRow(ctx, `insert into sessions (user_id, token, expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at)
-values ($1, $2, $3, $4, $5, $6, $7, $7) returning id`, userID, s.Token, s.ExpiresAt, s.IPAddress, s.UserAgent, s.ImpersonatedBy, now).Scan(&s.ID)
-	}
+	err = e.q(ctx).QueryRow(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, ip_address, user_agent, impersonated_by, auth_method, auth_provider_id, auth_issuer, auth_client_id, auth_tenant, idle_limit_seconds, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $13, $14, $12, $12) returning id`,
+		userID, s.Token, s.ExpiresAt, s.AbsoluteExpiresAt, s.IPAddress, s.UserAgent, s.ImpersonatedBy,
+		s.AuthMethod, s.AuthProviderID, s.AuthIssuer, s.AuthClientID, now, s.AuthTenant, s.IdleLimitSeconds).Scan(&s.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -385,14 +457,14 @@ func (e *Engine) auditSession(ctx context.Context, r *http.Request, action strin
 	})
 }
 
-const sessionColumns = `id, user_id, token, expires_at, absolute_expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at`
+const sessionColumns = `id, user_id, token, expires_at, absolute_expires_at, ip_address, user_agent, impersonated_by, auth_method, auth_provider_id, auth_issuer, auth_client_id, auth_tenant, idle_limit_seconds, created_at, updated_at`
 
 func scanSessions(rows pgx.Rows) ([]sessionRow, error) {
 	defer rows.Close()
 	var out []sessionRow
 	for rows.Next() {
 		var s sessionRow
-		if err := rows.Scan(&s.ID, &s.UserID, &s.Token, &s.ExpiresAt, &s.AbsoluteExpiresAt, &s.IPAddress, &s.UserAgent, &s.ImpersonatedBy, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.Token, &s.ExpiresAt, &s.AbsoluteExpiresAt, &s.IPAddress, &s.UserAgent, &s.ImpersonatedBy, &s.AuthMethod, &s.AuthProviderID, &s.AuthIssuer, &s.AuthClientID, &s.AuthTenant, &s.IdleLimitSeconds, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

@@ -64,12 +64,21 @@ func (e *Engine) twoFactorSignInHook(c *rc, user *userRow, s *sessionRow) (any, 
 	requires := true
 	if hasTrust {
 		parts := strings.SplitN(trustCookie, "!", 2)
-		if len(parts) == 2 && parts[0] != "" && parts[1] != "" && hmac.Equal([]byte(parts[0]), []byte(hmacBase64URL(e.secret, user.ID+"!"+parts[1]))) {
-			v, err := e.consumeVerification(c.ctx, parts[1])
-			if err != nil {
-				return nil, false, err
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			sigOK := false
+			for _, sec := range e.secrets() {
+				if hmac.Equal([]byte(parts[0]), []byte(hmacBase64URL(sec, user.ID+"!"+parts[1]))) {
+					sigOK = true
+					break
+				}
 			}
-			requires = v == nil || v.Value != user.ID || !v.ExpiresAt.After(e.now())
+			if sigOK {
+				v, err := e.consumeVerification(c.ctx, parts[1])
+				if err != nil {
+					return nil, false, err
+				}
+				requires = v == nil || v.Value != user.ID || !v.ExpiresAt.After(e.now())
+			}
 		}
 	}
 	if !requires && hasTrust {
@@ -255,7 +264,7 @@ func (e *Engine) finishTwoFactor(c *rc, t *twoFactorContext, trustDevice bool) (
 		return nil, err2FAInvalidCookie()
 	}
 	_, dontRemember := c.signedCookie(e.names.DontRemember)
-	s, err := e.createSession(c, t.user.ID, createSessionOpts{dontRemember: dontRemember})
+	s, err := e.createSession(c, t.user.ID, createSessionOpts{dontRemember: dontRemember, authMethod: "password_2fa"})
 	if err != nil {
 		return nil, err
 	}
@@ -276,9 +285,12 @@ func (e *Engine) finishTwoFactor(c *rc, t *twoFactorContext, trustDevice bool) (
 
 // rotateSession mirrors createSession(user, false, activeSession) +
 // setSessionCookie + deleteSession(active) used by enable/disable/verify,
-// carrying impersonated_by and both expiry limits forward.
-func (e *Engine) rotateSession(c *rc, active session.Session) (string, error) {
-	ns, err := e.createSession(c, active.UserID, replaceSessionOpts(active, false, nil))
+// carrying impersonated_by and both expiry limits forward. method ("" = keep)
+// is how the session is now known to be signed in.
+func (e *Engine) rotateSession(c *rc, active session.Session, method string) (string, error) {
+	opts := replaceSessionOpts(active, false, nil)
+	opts.authMethod = method
+	ns, err := e.createSession(c, active.UserID, opts)
 	if err != nil {
 		return "", err
 	}
@@ -286,7 +298,7 @@ func (e *Engine) rotateSession(c *rc, active session.Session) (string, error) {
 		dr := true
 		c.setSessionCookie(ns.Token, &dr)
 	} else {
-		c.setSessionCookie(ns.Token, nil)
+		c.setSessionCookieFor(ns.Token, ns.ExpiresAt, nil)
 	}
 	if err := e.deleteSession(c.ctx, c.r, active.Token); err != nil {
 		return "", err
@@ -333,6 +345,9 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 	if method == "otp" {
 		return nil, err2FAOTPAvailable()
 	}
+	if err := e.requireFactorChange(c, s, true); err != nil {
+		return nil, err
+	}
 	codes, encCodes, err := e.generateBackupCodes()
 	if err != nil {
 		return nil, err
@@ -345,6 +360,10 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 		var uid string
 		if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, s.User.ID).Scan(&uid); err != nil {
+			return err
+		}
+		// Again under the row lock: a factor may have been added meanwhile.
+		if err := e.mayChangeFactors(ctx, s, true); err != nil {
 			return err
 		}
 		existing, err := e.findTwoFactor(ctx, s.User.ID)
@@ -396,6 +415,9 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	if !ok {
 		return nil, errInvalidPassword()
 	}
+	if err := e.requireFactorChange(c, s, true); err != nil {
+		return nil, err
+	}
 	var otherDeleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 		if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = false, updated_at = $2 where id = $1`, s.User.ID, e.now()); err != nil {
@@ -416,7 +438,7 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	for _, ds := range otherDeleted {
 		e.auditSession(c.ctx, c.r, "authentication.session.ended", ds)
 	}
-	if _, err := e.rotateSession(c, s.Session); err != nil {
+	if _, err := e.rotateSession(c, s.Session, ""); err != nil {
 		return nil, err
 	}
 	if v, ok := c.signedCookie(c.trustDeviceCookieName()); ok {
@@ -451,7 +473,7 @@ func (e *Engine) twoFactorGetTOTPURI(c *rc) (any, error) {
 	if tf == nil {
 		return nil, err2FATOTPNotEnabled()
 	}
-	secret, err := decryptTOTPSecret(e.secret, tf.Secret)
+	secret, rawPlain, secretIdx, err := decryptTOTPSecretAny(e.secrets(), tf.Secret)
 	if err != nil {
 		return nil, err
 	}
@@ -464,6 +486,15 @@ func (e *Engine) twoFactorGetTOTPURI(c *rc) (any, error) {
 	}
 	if !ok {
 		return nil, errInvalidPassword()
+	}
+	// The setup key is the second factor itself.
+	if err := e.requireFactorChange(c, s, true); err != nil {
+		return nil, err
+	}
+	if secretIdx > 0 {
+		if reenc, err := symmetricEncrypt(e.secret, rawPlain); err == nil {
+			_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $3 where id = $1 and secret = $2 and user_id = $4`, tf.ID, tf.Secret, reenc, s.User.ID)
+		}
 	}
 	return struct {
 		TotpURI string `json:"totpURI"`
@@ -497,15 +528,26 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 	if tf == nil || (signIn && !tf.Verified) {
 		return nil, err2FATOTPNotEnabled()
 	}
-	key, err := decryptTOTPSecret(e.secret, tf.Secret)
+	// With a session the code confirms an authenticator that is already in use:
+	// the session then counts as signed in with a second factor, so guessing
+	// has to be limited as at sign-in.
+	stepUp := !signIn && tf.Verified
+	if !signIn && !tf.Verified {
+		if err := e.requireFactorChange(c, t.session, true); err != nil {
+			return nil, err
+		}
+	}
+	key, rawPlain, secretIdx, err := decryptTOTPSecretAny(e.secrets(), tf.Secret)
 	if err != nil {
 		return nil, err
 	}
 	var fail func()
-	if signIn {
+	if signIn || stepUp {
 		if err := e.assertNotLocked(c, tf); err != nil {
 			return nil, err
 		}
+	}
+	if signIn {
 		if fail, err = e.beginAttempt(c, t); err != nil {
 			return nil, err
 		}
@@ -513,19 +555,43 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 	if !verifyTOTP(key, code, e.now()) {
 		if signIn {
 			fail()
+		}
+		if signIn || stepUp {
 			e.recordFailure(c, tf)
 		}
 		return nil, err2FAInvalidCode()
 	}
-	if signIn {
+	if signIn || stepUp {
 		if err := e.resetFailures(c, tf); err != nil {
 			return nil, err
+		}
+	}
+	// Transparently upgrade two_factor rows encrypted under BETTER_AUTH_PREVIOUS_SECRET.
+	if secretIdx > 0 {
+		if reenc, err := symmetricEncrypt(e.secret, rawPlain); err == nil {
+			_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $3 where id = $1 and secret = $2 and user_id = $4`, tf.ID, tf.Secret, reenc, t.user.ID)
+		}
+	}
+	if tf.BackupCodes != "" {
+		if bcPlain, bcIdx, err := symmetricDecryptAny(e.secrets(), tf.BackupCodes); err == nil && bcIdx > 0 {
+			if reenc, err := symmetricEncrypt(e.secret, bcPlain); err == nil {
+				_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set backup_codes = $3 where id = $1 and backup_codes = $2 and user_id = $4`, tf.ID, tf.BackupCodes, reenc, t.user.ID)
+			}
 		}
 	}
 	if !tf.Verified {
 		enableUser := !t.user.TwoFactorEnabled
 		var otherDeleted []sessionRow
 		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+			if t.session != nil {
+				var uid string
+				if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, t.user.ID).Scan(&uid); err != nil {
+					return err
+				}
+				if err := e.mayChangeFactors(ctx, t.session, true); err != nil {
+					return err
+				}
+			}
 			if enableUser {
 				if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = true, updated_at = $2 where id = $1`, t.user.ID, e.now()); err != nil {
 					return err
@@ -551,11 +617,16 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 		}
 		if enableUser {
 			t.user.TwoFactorEnabled = true
-			newToken, err := e.rotateSession(c, t.session.Session)
+			newToken, err := e.rotateSession(c, t.session.Session, session.MethodPasswordSecondFactor)
 			if err != nil {
 				return nil, err
 			}
 			t.session.Session.Token = newToken
+		}
+	}
+	if stepUp {
+		if err := e.confirmSecondFactor(c, t); err != nil {
+			return nil, err
 		}
 	}
 	return e.finishTwoFactor(c, t, trustDevice)
@@ -592,16 +663,19 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	if tf == nil || (signIn && !tf.Verified) {
 		return nil, err2FABackupNotEnabled()
 	}
+	stepUp := !signIn && tf.Verified
 	var fail func()
-	if signIn {
+	if signIn || stepUp {
 		if err := e.assertNotLocked(c, tf); err != nil {
 			return nil, err
 		}
+	}
+	if signIn {
 		if fail, err = e.beginAttempt(c, t); err != nil {
 			return nil, err
 		}
 	}
-	plain, err := symmetricDecrypt(e.secret, tf.BackupCodes)
+	plain, _, err := symmetricDecryptAny(e.secrets(), tf.BackupCodes)
 	var codes []string
 	if err == nil {
 		_ = json.Unmarshal([]byte(plain), &codes)
@@ -622,6 +696,8 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	if !found {
 		if signIn {
 			fail()
+		}
+		if signIn || stepUp {
 			e.recordFailure(c, tf)
 		}
 		return nil, err2FAInvalidBackup()
@@ -641,7 +717,7 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 			conflict = true
 			return nil
 		}
-		if signIn {
+		if signIn || stepUp {
 			_, err = e.q(ctx).Exec(ctx, `update two_factor set failed_verification_count = 0, locked_until = null where id = $1 and user_id = $2`, tf.ID, tf.UserID)
 			return err
 		}
@@ -651,6 +727,18 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	}
 	if conflict {
 		return nil, messageOnly(409, "Failed to verify backup code. Please try again.")
+	}
+	// Also upgrade two_factor.secret on successful backup-code sign-in if it was
+	// encrypted under BETTER_AUTH_PREVIOUS_SECRET.
+	if _, rawPlain, secretIdx, err := decryptTOTPSecretAny(e.secrets(), tf.Secret); err == nil && secretIdx > 0 {
+		if reenc, err := symmetricEncrypt(e.secret, rawPlain); err == nil {
+			_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $3 where id = $1 and secret = $2 and user_id = $4`, tf.ID, tf.Secret, reenc, t.user.ID)
+		}
+	}
+	if stepUp {
+		if err := e.confirmSecondFactor(c, t); err != nil {
+			return nil, err
+		}
 	}
 	if !disableSession {
 		return e.finishTwoFactor(c, t, trustDevice)
@@ -706,6 +794,9 @@ func (e *Engine) twoFactorGenerateBackupCodes(c *rc) (any, error) {
 	}
 	if !ok {
 		return nil, errInvalidPassword()
+	}
+	if err := e.requireFactorChange(c, s, true); err != nil {
+		return nil, err
 	}
 	tf, err := e.findTwoFactor(c.ctx, s.User.ID)
 	if err != nil {

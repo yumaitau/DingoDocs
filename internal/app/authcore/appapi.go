@@ -60,6 +60,9 @@ type appSession struct {
 		ExpiresAt      db.Time `json:"expiresAt"`
 		CreatedAt      db.Time `json:"createdAt"`
 		ImpersonatedBy *string `json:"impersonatedBy,omitempty"`
+		// Durations, because the browser's clock can differ from this one.
+		ExpiresInSeconds         int `json:"expiresInSeconds"`
+		AbsoluteExpiresInSeconds int `json:"absoluteExpiresInSeconds"`
 	} `json:"session"`
 	Organisation *authz.Organisation `json:"organisation"`
 	IsClient     bool                `json:"isClient"`
@@ -67,8 +70,12 @@ type appSession struct {
 		InScope   bool `json:"inScope"`
 		Satisfied bool `json:"satisfied"`
 		Blocked   bool `json:"blocked"`
+		// Message says what a blocked person has to do next (omitted when
+		// there is nothing beyond setting up MFA).
+		Message string `json:"message,omitempty"`
 	} `json:"mfa"`
-	Revoked bool `json:"revoked,omitempty"`
+	SessionLimits session.SessionLimits `json:"sessionLimits"`
+	Revoked       bool                  `json:"revoked,omitempty"`
 }
 
 func hintedOrganisation(r *http.Request) string {
@@ -90,9 +97,18 @@ func (a *appAPI) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := appSession{User: appSessionUser{ID: s.User.ID, Name: s.User.Name, Email: s.User.Email, EmailVerified: s.User.EmailVerified,
-		Image: s.User.Image, TimeZone: s.User.TimeZone, TwoFactorEnabled: s.User.TwoFactorEnabled, Role: s.User.Role}}
+		Image: s.User.Image, TimeZone: s.User.TimeZone, TwoFactorEnabled: s.User.TwoFactorEnabled, Role: s.User.Role},
+		SessionLimits: a.d.Sessions.Limits()}
+	if s.Session.EffectiveIdle > 0 {
+		// This session's own limit: shorter after the limits were raised, and
+		// longer with "Remember me" switched off where earlier limits apply.
+		out.SessionLimits.IdleSeconds = int(s.Session.EffectiveIdle / time.Second)
+	}
 	out.Session.ID, out.Session.ExpiresAt, out.Session.CreatedAt = s.Session.ID, db.Time{Time: s.Session.ExpiresAt}, db.Time{Time: s.Session.CreatedAt}
 	out.Session.ImpersonatedBy = s.Session.ImpersonatedBy
+	now := time.Now()
+	out.Session.ExpiresInSeconds = int(s.Session.ExpiresAt.Sub(now) / time.Second)
+	out.Session.AbsoluteExpiresInSeconds = int(s.Session.AbsoluteExpiresAt.Sub(now) / time.Second)
 	org, err := authz.ResolveActiveOrganisation(r.Context(), a.d.DB, s.User.ID, s.Session.CreatedAt, hintedOrganisation(r))
 	if err != nil {
 		if e, ok := apperr.As(err); ok && e.Name == "OrganisationSessionRevokedError" {
@@ -106,12 +122,13 @@ func (a *appAPI) session(w http.ResponseWriter, r *http.Request) {
 	if org != nil {
 		out.Organisation = org
 		out.IsClient = authz.IsClientRole(org.Role)
-		decision, err := authz.LoadMFAEnforcement(r.Context(), a.d.DB, s.User.ID, org.OrganisationID, org.Role)
+		decision, err := authz.LoadMFAEnforcementForSession(r.Context(), a.d.DB, s.User.ID, org.OrganisationID, org.Role, s.Session.Provenance())
 		if err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
 		out.MFA.InScope, out.MFA.Satisfied, out.MFA.Blocked = decision.InScope, decision.Satisfied, decision.Blocked
+		out.MFA.Message = decision.Message
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -119,11 +136,12 @@ func (a *appAPI) session(w http.ResponseWriter, r *http.Request) {
 // ---- /account/security page data ----
 
 type accountSecurityData struct {
-	TwoFactorEnabled bool             `json:"twoFactorEnabled"`
-	TimeZone         string           `json:"timeZone"`
-	Devices          []Device         `json:"devices"`
-	Passkeys         []PasskeySummary `json:"passkeys"`
-	CurrentSessionID string           `json:"currentSessionId"`
+	TwoFactorEnabled bool                  `json:"twoFactorEnabled"`
+	TimeZone         string                `json:"timeZone"`
+	Devices          []Device              `json:"devices"`
+	Passkeys         []PasskeySummary      `json:"passkeys"`
+	CurrentSessionID string                `json:"currentSessionId"`
+	SessionLimits    session.SessionLimits `json:"sessionLimits"`
 }
 
 // accountSecurity mirrors AccountSecurityPage (requireOrganisationContext;
@@ -150,7 +168,7 @@ func (a *appAPI) accountSecurity(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, Passkeys: passkeys, CurrentSessionID: actor.SessionID})
+	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, Passkeys: passkeys, CurrentSessionID: actor.SessionID, SessionLimits: a.d.Sessions.Limits()})
 }
 
 // securityActor is requireOrganisationContext with the account-security
@@ -168,7 +186,7 @@ func (a *appAPI) securityActor(w http.ResponseWriter, r *http.Request) (authz.Ac
 	if org == nil {
 		return authz.Actor{}, apperr.PermissionDenied(string(authz.DataExport), "no active organisation membership")
 	}
-	decision, err := authz.LoadMFAEnforcement(r.Context(), a.d.DB, s.User.ID, org.OrganisationID, org.Role)
+	decision, err := authz.LoadMFAEnforcementForSession(r.Context(), a.d.DB, s.User.ID, org.OrganisationID, org.Role, s.Session.Provenance())
 	if err != nil {
 		return authz.Actor{}, err
 	}
@@ -177,7 +195,7 @@ func (a *appAPI) securityActor(w http.ResponseWriter, r *http.Request) (authz.Ac
 	method := r.Method
 	path := authz.MFAEnrolmentPath
 	if decision.Blocked && authz.MFAAccessDecision(true, path, method) != authz.MFAAllow {
-		return authz.Actor{}, apperr.MFARequired()
+		return authz.Actor{}, apperr.MFARequired(decision.Message)
 	}
 	return authz.Actor{OrganisationID: org.OrganisationID, UserID: s.User.ID, Role: org.Role, OrganisationSlug: org.Slug,
 		OrganisationName: org.Name, TimeZone: org.TimeZone, SessionID: s.Session.ID, SessionCreatedAt: s.Session.CreatedAt.UnixMilli()}, nil
@@ -439,7 +457,7 @@ where user_id = $1 and deleted_at is null and sessions_revoked_at is not null`, 
 	}
 	var dontRemember bool
 	if raw, ok := session.ParseCookieHeader(session.CookieHeader(r))[a.engine.names.DontRemember]; ok && raw != "" {
-		_, dontRemember = session.VerifySignedValue(raw, a.engine.secret)
+		_, _, dontRemember = session.VerifySignedValueAny(raw, a.engine.secrets())
 	}
 	isImpersonated := active.ImpersonatedBy != nil && *active.ImpersonatedBy != ""
 	ns, err := a.engine.createSessionFor(r.Context(), r, active.UserID, "", nil, replaceSessionOpts(active, dontRemember, &createdAt))
@@ -448,7 +466,10 @@ where user_id = $1 and deleted_at is null and sessions_revoked_at is not null`, 
 	}
 	var maxAge *int
 	if !dontRemember && !isImpersonated {
-		v := int(session.ExpiresIn / time.Second)
+		v := int(a.d.Sessions.Idle() / time.Second)
+		if rem := int(ns.ExpiresAt.Sub(createdAt) / time.Second); rem > 0 && rem < v {
+			v = rem
+		}
 		maxAge = &v
 	}
 	session.SetSessionCookie(w, a.engine.names, a.engine.production, a.engine.secret, ns.Token, maxAge)

@@ -97,13 +97,29 @@ func utf16Units(s string) string { return s }
 // VerifyRelayState mirrors verifyRelayState: the post-login path or
 // "/dashboard"; never an external URL.
 func VerifyRelayState(secret, organisationID, relayState string, now time.Time) string {
+	return VerifyRelayStateAny([]string{secret}, organisationID, relayState, now)
+}
+
+// VerifyRelayStateAny verifies a signed SAML RelayState against an ordered
+// list of auth secrets (supporting zero-lockout secret rotation).
+func VerifyRelayStateAny(secrets []string, organisationID, relayState string, now time.Time) string {
 	parts := strings.Split(relayState, ".")
 	if relayState == "" || len(parts) != 3 {
 		return safeInternalPath("")
 	}
 	encoded, expires, signature := parts[0], parts[1], parts[2]
-	expected := relaySignature(secret, organisationID+":"+encoded+"."+expires)
-	if len(signature) != len(expected) || subtle.ConstantTimeCompare([]byte(signature), []byte(expected)) != 1 {
+	matched := false
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		expected := relaySignature(secret, organisationID+":"+encoded+"."+expires)
+		if len(signature) == len(expected) && subtle.ConstantTimeCompare([]byte(signature), []byte(expected)) == 1 {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		return safeInternalPath("")
 	}
 	exp, ok := parseIntBase36Prefix(expires)

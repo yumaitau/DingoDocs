@@ -120,9 +120,14 @@ func APIAuth(message string, status int, code string) *Error {
 	return e
 }
 
-// MFARequired mirrors MfaRequiredError.
-func MFARequired() *Error {
-	return &Error{Status: 403, Code: "mfa_required", Message: "Multi-factor authentication is required", Name: "MfaRequiredError"}
+// MFARequired mirrors MfaRequiredError. detail (optional) tells the person
+// what to do next.
+func MFARequired(detail ...string) *Error {
+	message := "Multi-factor authentication is required"
+	if len(detail) > 0 && detail[0] != "" {
+		message += ". " + detail[0]
+	}
+	return &Error{Status: 403, Code: "mfa_required", Message: message, Name: "MfaRequiredError"}
 }
 
 // PermissionDenied mirrors PermissionDeniedError(permission, reason).

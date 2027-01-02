@@ -37,9 +37,34 @@ func symmetricEncrypt(secret, data string) (string, error) {
 	return hex.EncodeToString(out), nil
 }
 
-// symmetricDecrypt mirrors symmetricDecrypt (string key, bare hex payload).
+// unwrapVersionedCiphertext accepts either a canonical bare-hex ciphertext or a
+// Better Auth versioned envelope ("$ba$<version>$<hex>") and returns the inner
+// hex payload along with whether the versioned envelope was present.
+func unwrapVersionedCiphertext(payload string) (hexPayload string, versioned bool, ok bool) {
+	if !strings.HasPrefix(payload, "$ba$") {
+		return payload, false, true
+	}
+	ver, rest, found := strings.Cut(payload[4:], "$")
+	if !found || ver == "" || rest == "" {
+		return "", true, false
+	}
+	for i := 0; i < len(ver); i++ {
+		c := ver[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') {
+			return "", true, false
+		}
+	}
+	return rest, true, true
+}
+
+// symmetricDecrypt mirrors symmetricDecrypt (string key, bare hex payload or
+// Better Auth "$ba$<version>$<hex>" versioned envelope).
 func symmetricDecrypt(secret, payload string) (string, error) {
-	raw, err := hex.DecodeString(payload)
+	hexPayload, _, ok := unwrapVersionedCiphertext(payload)
+	if !ok {
+		return "", errors.New("invalid ciphertext envelope")
+	}
+	raw, err := hex.DecodeString(hexPayload)
 	if err != nil {
 		return "", err
 	}
@@ -56,6 +81,37 @@ func symmetricDecrypt(secret, payload string) (string, error) {
 		return "", err
 	}
 	return string(plain), nil
+}
+
+// symmetricDecryptAny tries each non-empty secret in order and returns the
+// decrypted plaintext along with the 0-based index of the secret that succeeded.
+func symmetricDecryptAny(secrets []string, payload string) (string, int, error) {
+	plain, idx, _, err := symmetricDecryptAnyWithMeta(secrets, payload)
+	return plain, idx, err
+}
+
+// symmetricDecryptAnyWithMeta behaves like symmetricDecryptAny and also reports
+// whether payload used a legacy "$ba$<version>$<hex>" envelope.
+func symmetricDecryptAnyWithMeta(secrets []string, payload string) (string, int, bool, error) {
+	hexPayload, versioned, ok := unwrapVersionedCiphertext(payload)
+	if !ok {
+		return "", -1, versioned, errors.New("invalid ciphertext envelope")
+	}
+	var lastErr error
+	for idx, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		plain, err := symmetricDecrypt(secret, hexPayload)
+		if err == nil {
+			return plain, idx, versioned, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no secrets configured")
+	}
+	return "", -1, versioned, lastErr
 }
 
 // hashIdentifier mirrors verification storeIdentifier "hashed":
@@ -140,6 +196,13 @@ func createEmailVerificationToken(secret, email, userID string, expiresIn time.D
 
 // verifyJWT checks an HS256 token and decodes the payload.
 func verifyJWT(secret, token string, now time.Time, into any) error {
+	return verifyJWTAny([]string{secret}, token, now, into)
+}
+
+// verifyJWTAny checks an HS256 token against an ordered list of secrets. Once a
+// signature matches, expiry is enforced directly (preserving errJWTExpired
+// instead of falling through to the next secret).
+func verifyJWTAny(secrets []string, token string, now time.Time, into any) error {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return errors.New("invalid jwt")
@@ -158,9 +221,20 @@ func verifyJWT(secret, token string, now time.Time, into any) error {
 	if err != nil {
 		return err
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(parts[0] + "." + parts[1]))
-	if !hmac.Equal(sig, mac.Sum(nil)) {
+	signingInput := []byte(parts[0] + "." + parts[1])
+	matched := false
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(signingInput)
+		if hmac.Equal(sig, mac.Sum(nil)) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		return errors.New("invalid signature")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -257,14 +331,26 @@ func encodeURIComponent(s string) string {
 
 // decryptTOTPSecret mirrors decryptTOTPSecret (base32: prefix support).
 func decryptTOTPSecret(secret, stored string) ([]byte, error) {
-	plain, err := symmetricDecrypt(secret, stored)
+	key, _, _, err := decryptTOTPSecretAny([]string{secret}, stored)
+	return key, err
+}
+
+// decryptTOTPSecretAny tries each secret in order and returns the decoded TOTP
+// key bytes, the exact raw plaintext (preserving any "base32:" prefix for
+// lossless re-encryption), and the index of the matching secret.
+func decryptTOTPSecretAny(secrets []string, stored string) ([]byte, string, int, error) {
+	plain, idx, err := symmetricDecryptAny(secrets, stored)
 	if err != nil {
-		return nil, err
+		return nil, "", -1, err
 	}
 	if strings.HasPrefix(plain, "base32:") {
-		return base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimRight(plain[7:], "=")))
+		key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimRight(plain[7:], "=")))
+		if err != nil {
+			return nil, "", -1, err
+		}
+		return key, plain, idx, nil
 	}
-	return []byte(plain), nil
+	return []byte(plain), plain, idx, nil
 }
 
 func sha256Hex(s string) string {

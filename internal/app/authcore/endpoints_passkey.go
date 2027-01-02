@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/db"
 	"dingodocs/internal/logx"
 )
@@ -115,6 +116,9 @@ func (e *Engine) passkeyRegisterOptions(c *rc) (any, error) {
 	}
 	if isImpersonatedSession(s) {
 		return nil, errImpersonationNotAllowed("register a passkey")
+	}
+	if err := e.requireFactorChange(c, s, false); err != nil {
+		return nil, err
 	}
 	name := s.User.Email
 	if name == "" {
@@ -279,6 +283,9 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 	if isImpersonatedSession(s) {
 		return nil, errImpersonationNotAllowed("register a passkey")
 	}
+	if err := e.requireFactorChange(c, s, false); err != nil {
+		return nil, err
+	}
 	if err := c.requireObject(); err != nil {
 		return nil, err
 	}
@@ -340,12 +347,47 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 	if name != "" {
 		p.Name = &name
 	}
-	err = e.q(c.ctx).QueryRow(c.ctx, `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, transports, aaguid, created_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`, p.UserID, p.Name, p.PublicKey, p.CredentialID, p.Counter, p.DeviceType, p.BackedUp, p.Transports, p.AAGUID, p.CreatedAt.Time).Scan(&p.ID)
+	userVerified := flags.HasUserVerified()
+	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		// Again under the row lock: a factor may have been added meanwhile.
+		var uid string
+		if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, p.UserID).Scan(&uid); err != nil {
+			return err
+		}
+		if err := e.mayChangeFactors(ctx, s, false); err != nil {
+			return err
+		}
+		return e.q(ctx).QueryRow(ctx, `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, transports, aaguid, created_at, user_verified)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`, p.UserID, p.Name, p.PublicKey, p.CredentialID, p.Counter, p.DeviceType, p.BackedUp, p.Transports, p.AAGUID, p.CreatedAt.Time, userVerified).Scan(&p.ID)
+	})
 	if err != nil {
 		if db.IsUniqueViolation(err) {
 			return nil, apiErr(500, "FAILED_TO_VERIFY_REGISTRATION", "Failed to verify registration")
 		}
+		return nil, err
+	}
+	if !userVerified {
+		// Without a PIN or biometrics the passkey signs the person in but is no
+		// second factor, so the session stays what it was.
+		return p.out(), nil
+	}
+	// Rotate and upgrade the registering session to live passkey provenance so
+	// an MFA-blocked user who enrols a passkey is unblocked immediately while
+	// preserving dontRemember and absolute expiry bounds and clearing IdP columns.
+	_, dontRemember := c.signedCookie(e.names.DontRemember)
+	opts := replaceSessionOpts(s.Session, dontRemember, nil)
+	opts.authMethod = session.MethodPasskey
+	if opts.override != nil {
+		opts.override.AuthProviderID = nil
+		opts.override.AuthIssuer = nil
+		opts.override.AuthClientID = nil
+	}
+	ns, err := e.createSession(c, s.User.ID, opts)
+	if err != nil {
+		return nil, err
+	}
+	c.setSessionCookieFor(ns.Token, ns.ExpiresAt, &dontRemember)
+	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
 		return nil, err
 	}
 	return p.out(), nil
@@ -410,14 +452,19 @@ func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
 	if (newCounter > 0 || pk.Counter > 0) && newCounter <= pk.Counter {
 		return nil, errPasskeyAuthFailed()
 	}
-	tag, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set counter = $3 where id = $1 and user_id = $2 and (counter < $3 or (counter = 0 and $3 = 0))`, pk.ID, pk.UserID, newCounter)
+	userVerified := parsed.Response.AuthenticatorData.Flags.HasUserVerified()
+	tag, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set counter = $3, user_verified = case when $4 then true else coalesce(user_verified, false) end where id = $1 and user_id = $2 and (counter < $3 or (counter = 0 and $3 = 0))`, pk.ID, pk.UserID, newCounter, userVerified)
 	if err != nil {
 		return nil, err
 	}
 	if tag.RowsAffected() == 0 {
 		return nil, errPasskeyAuthFailed()
 	}
-	s, err := e.createSession(c, pk.UserID, createSessionOpts{})
+	method := session.MethodPasskeyUnverified
+	if userVerified {
+		method = session.MethodPasskey
+	}
+	s, err := e.createSession(c, pk.UserID, createSessionOpts{authMethod: method})
 	if err != nil {
 		return nil, err
 	}
@@ -500,6 +547,9 @@ func (e *Engine) passkeyDelete(c *rc) (any, error) {
 	}
 	p, err := e.ownedPasskey(c, nil)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.requireFactorChange(c, s, false); err != nil {
 		return nil, err
 	}
 	var otherDeleted []sessionRow

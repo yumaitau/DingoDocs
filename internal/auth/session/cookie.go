@@ -79,24 +79,37 @@ func SignCookieValue(value, secret string) string {
 // VerifySignedValue mirrors getSignedCookie on an already-decoded cookie
 // value. ok=false means absent/malformed/forged.
 func VerifySignedValue(decoded, secret string) (string, bool) {
+	v, _, ok := VerifySignedValueAny(decoded, []string{secret})
+	return v, ok
+}
+
+// VerifySignedValueAny verifies a signed cookie value against an ordered list
+// of secrets (primary first, then optional previous secret during rotation).
+// matchedIndex is the 0-based index of the matching secret.
+func VerifySignedValueAny(decoded string, secrets []string) (string, int, bool) {
 	i := strings.LastIndex(decoded, ".")
 	if i < 1 {
-		return "", false
+		return "", -1, false
 	}
 	value, signature := decoded[:i], decoded[i+1:]
 	if len(signature) != 44 || !strings.HasSuffix(signature, "=") {
-		return "", false
+		return "", -1, false
 	}
 	got, err := base64.StdEncoding.DecodeString(signature)
 	if err != nil {
-		return "", false
+		return "", -1, false
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(value))
-	if !hmac.Equal(got, mac.Sum(nil)) {
-		return "", false
+	for idx, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(value))
+		if hmac.Equal(got, mac.Sum(nil)) {
+			return value, idx, true
+		}
 	}
-	return value, true
+	return "", -1, false
 }
 
 // ParseCookieHeader mirrors better-call parseCookies: first occurrence wins,
@@ -169,12 +182,19 @@ func CookieHeader(r *http.Request) string {
 
 // ReadSignedToken returns the verified session token from a request.
 func ReadSignedToken(r *http.Request, names CookieNames, secret string) (string, bool) {
+	tok, _, ok := ReadSignedTokenAny(r, names, []string{secret})
+	return tok, ok
+}
+
+// ReadSignedTokenAny returns the verified session token from a request along
+// with the index of the matching secret (0 = primary, >0 = previous).
+func ReadSignedTokenAny(r *http.Request, names CookieNames, secrets []string) (string, int, bool) {
 	cookies := ParseCookieHeader(CookieHeader(r))
 	raw, ok := cookies[names.SessionToken]
 	if !ok || raw == "" {
-		return "", false
+		return "", -1, false
 	}
-	return VerifySignedValue(raw, secret)
+	return VerifySignedValueAny(raw, secrets)
 }
 
 // HasSessionCookie mirrors getSessionCookie() from better-auth/cookies used

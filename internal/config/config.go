@@ -57,9 +57,19 @@ type Config struct {
 	// AuthSecret is resolveAuthSecret(): BETTER_AUTH_SECRET, or the
 	// development fallback outside production. Empty in production when
 	// unset/placeholder (serve refuses to start).
-	AuthSecret     string
-	AuthURL        string   // BETTER_AUTH_URL, default http://localhost:3000
-	TrustedOrigins []string // TRUSTED_ORIGINS, comma separated
+	AuthSecret string
+	// PreviousAuthSecret is BETTER_AUTH_PREVIOUS_SECRET: optional secondary
+	// secret accepted during zero-lockout secret rotation for verifying
+	// cookies/tokens and decrypting stored 2FA/OAuth secrets. Never used to
+	// sign or encrypt new values.
+	PreviousAuthSecret string
+	AuthURL            string   // BETTER_AUTH_URL, default http://localhost:3000
+	TrustedOrigins     []string // TRUSTED_ORIGINS, comma separated
+
+	// Optional operator overrides for session timeouts (0 = unset, use
+	// installation_settings).
+	SessionIdleMinutes   int
+	SessionAbsoluteHours int
 
 	// SecureCookies is Better Auth's secureCookiePrefix decision: true when
 	// BETTER_AUTH_URL starts with https://. Cookie names get __Secure-.
@@ -92,8 +102,33 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 	c.SecureCookies = parsedAuthURL.Scheme == "https"
 	c.TrustedOrigins = splitList(orDefault(getenv("TRUSTED_ORIGINS"), "http://localhost:3000"))
 	c.AuthSecret = ResolveAuthSecret(getenv)
+	c.PreviousAuthSecret = strings.TrimSpace(getenv("BETTER_AUTH_PREVIOUS_SECRET"))
+	if raw := strings.TrimSpace(getenv("SESSION_IDLE_MINUTES")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			c.SessionIdleMinutes = n
+		}
+	}
+	if raw := strings.TrimSpace(getenv("SESSION_ABSOLUTE_HOURS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			c.SessionAbsoluteHours = n
+		}
+	}
 	c.MigrateOnServe = getenv("DINGODOCS_MIGRATE_ON_SERVE") == "true"
 	return c, nil
+}
+
+// AuthSecrets returns the ordered verification/decryption secret list:
+// primary BETTER_AUTH_SECRET first, followed by BETTER_AUTH_PREVIOUS_SECRET
+// when configured and distinct.
+func (c *Config) AuthSecrets() []string {
+	var out []string
+	if c.AuthSecret != "" {
+		out = append(out, c.AuthSecret)
+	}
+	if c.PreviousAuthSecret != "" && c.PreviousAuthSecret != c.AuthSecret {
+		out = append(out, c.PreviousAuthSecret)
+	}
+	return out
 }
 
 // ResolveAuthSecret mirrors resolveAuthSecret in src/lib/auth/secret.ts.
@@ -125,12 +160,26 @@ func (c *Config) ValidateForServe() error {
 			return fmt.Errorf("SIEM_WEBHOOK_URL is invalid: %w", err)
 		}
 	}
+	if err := c.validateSessionLimits(); err != nil {
+		return err
+	}
 	if c.AuthSecret == "" {
 		return errors.New("BETTER_AUTH_SECRET must be set to a unique high-entropy value in production")
+	}
+	if c.PreviousAuthSecret != "" && c.PreviousAuthSecret == c.AuthSecret {
+		return errors.New("BETTER_AUTH_PREVIOUS_SECRET must differ from BETTER_AUTH_SECRET")
 	}
 	if c.Production {
 		if len(c.AuthSecret) < MinProductionSecretLen {
 			return fmt.Errorf("BETTER_AUTH_SECRET must be at least %d characters in production", MinProductionSecretLen)
+		}
+		if c.PreviousAuthSecret != "" {
+			if IsPlaceholderAuthSecret(c.PreviousAuthSecret) {
+				return errors.New("BETTER_AUTH_PREVIOUS_SECRET must not use a placeholder value in production")
+			}
+			if len(c.PreviousAuthSecret) < MinProductionSecretLen {
+				return fmt.Errorf("BETTER_AUTH_PREVIOUS_SECRET must be at least %d characters in production", MinProductionSecretLen)
+			}
 		}
 		encKey := strings.TrimSpace(c.getenv("INTEGRATION_ENCRYPTION_KEY"))
 		if encKey == "" || IsPlaceholderAuthSecret(encKey) {
@@ -226,7 +275,38 @@ func (c *Config) ProductionWarnings() []Warning {
 			},
 		})
 	}
+	if c.PreviousAuthSecret != "" {
+		out = append(out, Warning{
+			Event: "config.previous_auth_secret_configured",
+			Fields: map[string]any{
+				"detail": "BETTER_AUTH_PREVIOUS_SECRET is set for secret rotation; remove it once re-encryption is complete and old sessions have expired",
+			},
+		})
+	}
 	return out
+}
+
+func (c *Config) validateSessionLimits() error {
+	var idleMins, absHours int
+	hasIdle, hasAbs := false, false
+	if raw := strings.TrimSpace(c.getenv("SESSION_IDLE_MINUTES")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 1440 {
+			return errors.New("SESSION_IDLE_MINUTES must be an integer between 1 and 1440")
+		}
+		idleMins, hasIdle = n, true
+	}
+	if raw := strings.TrimSpace(c.getenv("SESSION_ABSOLUTE_HOURS")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 24 {
+			return errors.New("SESSION_ABSOLUTE_HOURS must be an integer between 1 and 24")
+		}
+		absHours, hasAbs = n, true
+	}
+	if hasIdle && hasAbs && idleMins*60 > absHours*3600 {
+		return errors.New("SESSION_IDLE_MINUTES must not exceed SESSION_ABSOLUTE_HOURS")
+	}
+	return nil
 }
 
 func isLocalEndpoint(raw string) bool {

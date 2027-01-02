@@ -42,6 +42,12 @@ export function initialSignInError(search: URLSearchParams) {
   return "";
 }
 
+export function initialSignInNotice(search: URLSearchParams) {
+  if (search.get("reason") === "idle")
+    return "Your session ended after a period of inactivity. Sign in again to continue.";
+  return "";
+}
+
 const field =
   "h-11 w-full rounded-md border bg-paper px-3 text-sm shadow-sm outline-none focus:border-[var(--harbour-500)]";
 
@@ -91,6 +97,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(() => initialSignInError(search));
+  const notice = initialSignInNotice(search);
   const [ssoOpen, setSsoOpen] = useState(false);
   const [ssoIdentifier, setSsoIdentifier] = useState("");
   const [pending, setPending] = useState(false);
@@ -308,6 +315,14 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
           className={field}
         />
       </div>
+      {notice && !error ? (
+        <p
+          role="status"
+          className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+        >
+          {notice}
+        </p>
+      ) : null}
       {error ? (
         <p
           role="alert"

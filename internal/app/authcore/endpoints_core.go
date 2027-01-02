@@ -255,7 +255,7 @@ func (e *Engine) signInEmail(c *rc) (any, error) {
 		return nil, errEmailNotVerified()
 	}
 	dontRemember := hasRemember && !rememberMe
-	s, err := e.createSession(c, user.ID, createSessionOpts{dontRemember: dontRemember})
+	s, err := e.createSession(c, user.ID, createSessionOpts{dontRemember: dontRemember, authMethod: "password"})
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +387,7 @@ func (e *Engine) signUpEmail(c *rc) (any, error) {
 		return tokenUserResponse{Token: nil, User: created.out()}, nil
 	}
 	dontRemember := hasRemember && !rememberMe
-	s, err := e.createSession(c, created.ID, createSessionOpts{dontRemember: dontRemember})
+	s, err := e.createSession(c, created.ID, createSessionOpts{dontRemember: dontRemember, authMethod: "password"})
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +470,7 @@ func (e *Engine) getSession(c *rc) (any, error) {
 	if c.r.Method == http.MethodPost {
 		return nil, apiErr(405, "METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED", "POST method requires deferSessionRefresh to be enabled in session config")
 	}
-	opts := session.Options{DisableRefresh: c.query.Get("disableRefresh") == "true"}
+	opts := session.Options{DisableRefresh: c.query.Get("disableRefresh") == "true" || session.IsBackgroundRequest(c.r)}
 	res, err := e.d.Sessions.Get(c.ctx, c.sink(), c.r, opts)
 	if err != nil {
 		return nil, apiErr(500, "FAILED_TO_GET_SESSION", "Failed to get session")
@@ -980,7 +980,7 @@ func (e *Engine) verifyEmail(c *rc) (any, error) {
 		return apiErr(401, code, message)
 	}
 	var claims verifyEmailClaims
-	if err := verifyJWT(e.secret, token, e.now(), &claims); err != nil {
+	if err := verifyJWTAny(e.secrets(), token, e.now(), &claims); err != nil {
 		if errors.Is(err, errJWTExpired) {
 			return nil, onError("TOKEN_EXPIRED", "Token expired")
 		}
@@ -1023,7 +1023,7 @@ func (e *Engine) verifyEmail(c *rc) (any, error) {
 		return nil, err
 	}
 	if current == nil || current.User.ID != user.ID {
-		s, err := e.createSession(c, user.ID, createSessionOpts{})
+		s, err := e.createSession(c, user.ID, createSessionOpts{authMethod: "email_verification"})
 		if err != nil {
 			return nil, err
 		}
@@ -1194,7 +1194,7 @@ func (e *Engine) magicLinkVerify(c *rc) (any, error) {
 		}
 		user.EmailVerified = true
 	}
-	s, err := e.createSession(c, user.ID, createSessionOpts{})
+	s, err := e.createSession(c, user.ID, createSessionOpts{authMethod: "magic_link"})
 	if err != nil {
 		var be *baError
 		if errors.As(err, &be) {

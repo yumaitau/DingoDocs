@@ -190,6 +190,20 @@
       "when": 1798900000000,
       "tag": "0026_audit_siem_and_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798900001000,
+      "tag": "0027_session_limits_and_mfa",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798900002000,
+      "tag": "0028_siem_content_refusals",
+      "breakpoints": true
     }
   ]
 }

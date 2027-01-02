@@ -473,6 +473,8 @@ This creates a verified bundle containing `dingodocs.dump` (`pg_dump -Fc`), `blo
 | `entraTenantId` / `entraClientId` / `entraClientSecret` | `string` / `@secure`       | `""`                               | Optional Microsoft Entra ID OIDC SSO configuration                      |
 | `emailProvider` / `smtpHost` / `smtpPort` / `emailFrom` | `string`                   | `smtp` / `587`                     | Outbound transactional email configuration                              |
 | `siemWebhookUrl`                                        | `string`                   | `""`                               | Optional HTTPS SIEM audit event sink                                    |
+| `betterAuthPreviousSecret`                              | `@secure`                  | `""`                               | Second sign-in secret, only while it is being changed (SOP-02)          |
+| `sessionIdleMinutes` / `sessionAbsoluteHours`           | `string`                   | `""`                               | Optional session limits; empty keeps the installation's own             |
 
 ### 13.2 Azure-specific DingoDocs environment variables
 

@@ -18,6 +18,11 @@ param signUpMode = 'invite'
 param requireEmailVerification = true
 param cronTimezone = 'Australia/Sydney'
 
+// Optional session limits; empty keeps the limits stored in the installation.
+param sessionIdleMinutes = ''
+param sessionAbsoluteHours = ''
+// betterAuthPreviousSecret (secret, via CLI parameter) is only for changing the sign-in secret.
+
 param postgresAdminUser = 'dingodocs_admin'
 param postgresSkuName = 'Standard_D2ds_v4'
 param postgresStorageSizeGb = 128

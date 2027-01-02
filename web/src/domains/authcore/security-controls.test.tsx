@@ -403,7 +403,7 @@ describe("SecurityControls", () => {
       expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
       // People are redirected here from every page, so the page says why.
       expect(screen.getByRole("status")).toHaveTextContent(
-        /requires an authenticator app/,
+        /requires multi-factor authentication/,
       );
     } finally {
       vi.unstubAllGlobals();
@@ -808,6 +808,78 @@ describe("SecurityControls", () => {
             (c.body as { id: string }).id === "pk-1",
         ),
       ).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says when a passkey does not count as multi-factor authentication", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          timeZone: "Australia/Sydney",
+          twoFactorEnabled: false,
+          devices: [],
+          passkeys: [
+            { name: "Plain key", userVerified: false },
+            { name: "Laptop", userVerified: true },
+            { name: "Older key", userVerified: null },
+          ].map((passkey, index) => ({
+            id: `pk-${index}`,
+            deviceType: null,
+            backedUp: false,
+            createdAt: "2027-01-01T00:00:00.000Z",
+            ...passkey,
+          })),
+          currentSessionId: "s1",
+        }),
+      ),
+    );
+    try {
+      const blocked = session(true);
+      blocked.mfa = { ...blocked.mfa, blocked: true, message: "Use a PIN." };
+      renderWith(blocked, <AccountSecurityPage />);
+      expect(await screen.findByText("Use a PIN.")).toBeVisible();
+      const hints = await screen.findAllByText(
+        /Does not count as multi-factor authentication/,
+      );
+      expect(hints).toHaveLength(1);
+      expect(hints[0].closest("li")).toHaveTextContent("Plain key");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("displays active sessionLimits on AccountSecurityPage", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              timeZone: "Australia/Sydney",
+              twoFactorEnabled: false,
+              devices: [],
+              passkeys: [],
+              currentSessionId: "s1",
+              sessionLimits: {
+                idleSeconds: 900,
+                absoluteSeconds: 43200,
+                source: "new_install_default",
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    try {
+      renderWith(session(false), <AccountSecurityPage />);
+      expect(
+        await screen.findByText(
+          /Sessions end after 15 minutes without use and after 12 hours at the latest/,
+        ),
+      ).toBeVisible();
     } finally {
       vi.unstubAllGlobals();
     }

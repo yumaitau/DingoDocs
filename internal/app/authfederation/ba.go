@@ -226,6 +226,25 @@ type cookieJar struct {
 	names      session.CookieNames
 	production bool
 	secret     string
+	secrets    []string
+	sessions   *session.Store
+}
+
+func (c cookieJar) allSecrets() []string {
+	if len(c.secrets) > 0 {
+		return c.secrets
+	}
+	if c.secret != "" {
+		return []string{c.secret}
+	}
+	return nil
+}
+
+func (c cookieJar) idleSeconds() int {
+	if c.sessions != nil {
+		return int(c.sessions.Idle() / time.Second)
+	}
+	return int(session.ExpiresIn / time.Second)
 }
 
 // prefixed is createAuthCookie(name): "<__Secure->better-auth.<name>".
@@ -246,7 +265,8 @@ func (c cookieJar) getSigned(r *http.Request, name string) (string, bool) {
 	if raw == "" {
 		return "", false
 	}
-	return session.VerifySignedValue(raw, c.secret)
+	v, _, ok := session.VerifySignedValueAny(raw, c.allSecrets())
+	return v, ok
 }
 
 // setSessionCookie mirrors better-auth setSessionCookie (cookie cache off).
@@ -257,7 +277,7 @@ func (c cookieJar) setSessionCookie(w http.ResponseWriter, r *http.Request, toke
 		c.setSigned(w, c.names.DontRemember, "true", session.CookieOptions{Path: "/", HTTPOnly: true, Secure: c.names.Secure || c.production, SameSite: "lax"})
 		return
 	}
-	maxAge := int(session.ExpiresIn / time.Second)
+	maxAge := c.idleSeconds()
 	session.SetSessionCookie(w, c.names, c.production, c.secret, token, &maxAge)
 }
 
@@ -291,12 +311,16 @@ func (h *handler) authSessions() (app.AuthSessions, error) {
 }
 
 // createSession runs auth-core's session.create hooks around the insert.
-func (h *handler) createSession(ctx context.Context, r *http.Request, userID, path string, trusts func(context.Context) (bool, error)) (*session.Session, error) {
+func (h *handler) createSession(ctx context.Context, r *http.Request, userID, path string, trusts func(context.Context) (bool, error), prov session.AuthProvenance) (*session.Session, error) {
 	p, err := h.authSessions()
 	if err != nil {
 		return nil, err
 	}
-	sess, err := p.CreateSession(ctx, r, app.AuthSessionCreate{UserID: userID, Path: path, TrustsIdPMFA: trusts})
+	sess, err := p.CreateSession(ctx, r, app.AuthSessionCreate{
+		UserID: userID, Path: path, TrustsIdPMFA: trusts,
+		AuthMethod: prov.Method, AuthProviderID: prov.ProviderID,
+		AuthIssuer: prov.Issuer, AuthClientID: prov.ClientID, AuthTenant: prov.Tenant,
+	})
 	if err != nil {
 		return nil, fromHookError(err)
 	}

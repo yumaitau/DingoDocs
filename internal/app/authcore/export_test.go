@@ -56,3 +56,23 @@ func SetAdminNotifyOptionsForTests(d *app.Deps, maxInflight int, overallTimeout,
 		}
 	}
 }
+
+// ExpiredEmailVerificationTokenForTests creates an already-expired verify-email JWT.
+func ExpiredEmailVerificationTokenForTests(secret, email string) string {
+	t, _ := createEmailVerificationToken(secret, email, "", -time.Minute, time.Now())
+	return t
+}
+
+// SymmetricEncryptForTests exposes symmetricEncrypt for integration tests.
+func SymmetricEncryptForTests(secret, plaintext string) string {
+	out, err := symmetricEncrypt(secret, plaintext)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// SymmetricDecryptForTests exposes symmetricDecrypt for integration tests.
+func SymmetricDecryptForTests(secret, ciphertext string) (string, error) {
+	return symmetricDecrypt(secret, ciphertext)
+}

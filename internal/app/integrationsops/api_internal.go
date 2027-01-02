@@ -29,12 +29,20 @@ import (
 var bearerHex = regexp.MustCompile(`^Bearer ([0-9a-f]{64})$`)
 
 func (s *Service) verifyInternalToken(authorization string) bool {
-	secret := s.D.Config.AuthSecret
+	secrets := s.D.Config.AuthSecrets()
 	m := bearerHex.FindStringSubmatch(authorization)
-	if secret == "" || m == nil {
+	if len(secrets) == 0 || m == nil {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(m[1]), []byte(jobs.InternalJobToken(secret))) == 1
+	got := []byte(m[1])
+	matched := 0
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		matched |= subtle.ConstantTimeCompare(got, []byte(jobs.InternalJobToken(secret)))
+	}
+	return matched == 1
 }
 
 type internalHandlers struct {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/db"
 )
 
@@ -468,5 +469,148 @@ func TestVisibilityAndPrincipalIsolation(t *testing.T) {
 	frag := ClientVisibility(Actor{OrganisationID: "o", UserID: "u", Role: "consultant"}, "c.id", &a)
 	if !strings.Contains(frag, "vc.deleted_at is null") {
 		t.Fatalf("ClientVisibility must filter soft-deleted clients: %q", frag)
+	}
+}
+
+func TestMFAPasskeyAndTrustedIdPMFA(t *testing.T) {
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	// Passkey satisfies MFA requirement without TOTP.
+	d := DecideMFAEnforcement(MFAInput{
+		MFAMode: "all_users_required", Role: "consultant", HasPasskey: true, GraceDays: 0, Now: now,
+	})
+	if !d.InScope || !d.Satisfied || d.Blocked {
+		t.Fatalf("passkey must satisfy MFA policy: %+v", d)
+	}
+
+	// Trusted IdP MFA satisfies MFA requirement without TOTP or passkey.
+	d = DecideMFAEnforcement(MFAInput{
+		MFAMode: "all_users_required", Role: "consultant", TrustedIdPMFA: true, GraceDays: 0, Now: now,
+	})
+	if !d.InScope || !d.Satisfied || d.Blocked {
+		t.Fatalf("trusted IdP MFA must satisfy MFA policy: %+v", d)
+	}
+
+	orgA := "11111111-1111-4111-8111-111111111111"
+	orgB := "22222222-2222-4222-8222-222222222222"
+	samlPolicy := map[string]any{
+		"mfaMode": "all_users_required",
+		"sso": map[string]any{
+			"protocol":       "saml",
+			"issuer":         "https://idp.org-a.example/saml",
+			"idpEnforcesMfa": true,
+		},
+	}
+	if !IsTrustedIdPMFASession(orgA, samlPolicy, session.AuthProvenance{
+		Method: "saml", ProviderID: "saml:" + orgA, Issuer: "https://idp.org-a.example/saml",
+	}) {
+		t.Fatal("matching SAML session must satisfy trusted IdP MFA")
+	}
+	// Cross-tenant bleed: Org A SAML session must NOT satisfy Org B.
+	if IsTrustedIdPMFASession(orgB, samlPolicy, session.AuthProvenance{
+		Method: "saml", ProviderID: "saml:" + orgA, Issuer: "https://idp.org-a.example/saml",
+	}) {
+		t.Fatal("Org A SAML session must not satisfy Org B")
+	}
+	// Wrong issuer must be refused.
+	if IsTrustedIdPMFASession(orgA, samlPolicy, session.AuthProvenance{
+		Method: "saml", ProviderID: "saml:" + orgA, Issuer: "https://other-idp.example/saml",
+	}) {
+		t.Fatal("mismatched SAML issuer must be refused")
+	}
+	// Password sign-in must NEVER satisfy trusted IdP MFA.
+	if IsTrustedIdPMFASession(orgA, samlPolicy, session.AuthProvenance{Method: "password"}) {
+		t.Fatal("password session must never satisfy trusted IdP MFA")
+	}
+	// Impersonation must NEVER satisfy trusted IdP MFA even with matching fields.
+	if IsTrustedIdPMFASession(orgA, samlPolicy, session.AuthProvenance{
+		Method: "impersonation", ProviderID: "saml:" + orgA, Issuer: "https://idp.org-a.example/saml",
+	}) {
+		t.Fatal("impersonation must never satisfy trusted IdP MFA")
+	}
+	// Turning off idpEnforcesMfa immediately revokes trust.
+	samlPolicyOff := map[string]any{
+		"sso": map[string]any{
+			"protocol":       "saml",
+			"issuer":         "https://idp.org-a.example/saml",
+			"idpEnforcesMfa": false,
+		},
+	}
+	if IsTrustedIdPMFASession(orgA, samlPolicyOff, session.AuthProvenance{
+		Method: "saml", ProviderID: "saml:" + orgA, Issuer: "https://idp.org-a.example/saml",
+	}) {
+		t.Fatal("disabled idpEnforcesMfa must refuse trust")
+	}
+
+	// OIDC issuer normalisation (trailing slash + host case) + optional clientId match.
+	oidcPolicy := map[string]any{
+		"sso": map[string]any{
+			"protocol":          "oidc",
+			"issuer":            "https://Login.MicrosoftOnline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0/",
+			"clientId":          "client-abc",
+			"idpEnforcesMfa":    true,
+			OIDCMFAConfirmedKey: true,
+		},
+	}
+	if !IsTrustedIdPMFASession(orgA, oidcPolicy, session.AuthProvenance{
+		Method: "oidc", ProviderID: "microsoft-entra-id",
+		Issuer: "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0", ClientID: "client-abc", Tenant: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+	}) {
+		t.Fatal("normalised OIDC issuer + matching clientId must satisfy trusted IdP MFA")
+	}
+	if IsTrustedIdPMFASession(orgA, oidcPolicy, session.AuthProvenance{
+		Method: "oidc", ProviderID: "microsoft-entra-id",
+		Issuer: "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0", ClientID: "other-client", Tenant: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+	}) {
+		t.Fatal("mismatched OIDC clientId must be refused")
+	}
+
+	// Fail closed when SAML issuer or OIDC clientId is blank/whitespace in policy.
+	for _, blank := range []string{"", "   ", "\t\n"} {
+		samlBlankIssuer := map[string]any{
+			"sso": map[string]any{
+				"protocol":       "saml",
+				"issuer":         blank,
+				"idpEnforcesMfa": true,
+			},
+		}
+		if IsTrustedIdPMFASession(orgA, samlBlankIssuer, session.AuthProvenance{
+			Method: "saml", ProviderID: "saml:" + orgA, Issuer: "https://idp.org-a.example/saml",
+		}) {
+			t.Fatalf("SAML policy with blank issuer %q must fail closed", blank)
+		}
+		if IsTrustedIdPMFASession(orgA, samlBlankIssuer, session.AuthProvenance{
+			Method: "saml", ProviderID: "saml:" + orgA, Issuer: blank,
+		}) {
+			t.Fatalf("SAML policy and provenance with blank issuer %q must fail closed", blank)
+		}
+
+		oidcBlankClientID := map[string]any{
+			"sso": map[string]any{
+				"protocol":          "oidc",
+				"issuer":            "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0",
+				"clientId":          blank,
+				"idpEnforcesMfa":    true,
+				OIDCMFAConfirmedKey: true,
+			},
+		}
+		if IsTrustedIdPMFASession(orgA, oidcBlankClientID, session.AuthProvenance{
+			Method: "oidc", ProviderID: "microsoft-entra-id",
+			Issuer: "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0", ClientID: "client-abc",
+		}) {
+			t.Fatalf("OIDC policy with blank clientId %q must fail closed", blank)
+		}
+		if IsTrustedIdPMFASession(orgA, oidcBlankClientID, session.AuthProvenance{
+			Method: "oidc", ProviderID: "microsoft-entra-id",
+			Issuer: "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0", ClientID: blank,
+		}) {
+			t.Fatalf("OIDC policy and provenance with blank clientId %q must fail closed", blank)
+		}
+	}
+	if IsTrustedIdPMFASession(orgA, oidcPolicy, session.AuthProvenance{
+		Method: "oidc", ProviderID: "microsoft-entra-id",
+		Issuer: "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0", ClientID: "",
+	}) {
+		t.Fatal("OIDC session missing clientId must fail closed")
 	}
 }

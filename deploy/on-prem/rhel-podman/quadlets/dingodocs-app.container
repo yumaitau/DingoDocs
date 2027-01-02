@@ -16,6 +16,8 @@ Secret=dingodocs_integration_key,type=env,target=INTEGRATION_ENCRYPTION_KEY
 Secret=dingodocs_minio_user,type=env,target=S3_ACCESS_KEY_ID
 Secret=dingodocs_minio_password,type=env,target=S3_SECRET_ACCESS_KEY
 # Optional secrets (uncomment when configured):
+# Only while the sign-in secret is being changed (docs/admin/admin-sops.md, SOP-02):
+# Secret=dingodocs_better_auth_previous_secret,type=env,target=BETTER_AUTH_PREVIOUS_SECRET
 # Secret=dingodocs_smtp_password,type=env,target=SMTP_PASSWORD
 # Secret=dingodocs_oidc_client_secret,type=env,target=OIDC_CLIENT_SECRET
 # Corporate PKI CA trust bundle from RHEL update-ca-trust:

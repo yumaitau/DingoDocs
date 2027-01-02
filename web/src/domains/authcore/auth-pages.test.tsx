@@ -522,4 +522,18 @@ describe("ResetPasswordPage", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("displays an inactivity notice on SignInPage when redirected with ?reason=idle", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ signUpMode: "invite", providers: [] })),
+    );
+    renderRoute(
+      "/sign-in?reason=idle",
+      <Route path="/sign-in" element={<SignInPage />} />,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /session ended after a period of inactivity/i,
+    );
+  });
 });

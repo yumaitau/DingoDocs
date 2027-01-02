@@ -80,10 +80,10 @@ export function OnboardingPage() {
       queryClient.removeQueries({ queryKey: sessionQueryKey });
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
-      if (redirectOnAuthError(caught)) return;
-      setError(errorMessage(caught, "Could not create the organisation"));
       inFlight.current = false;
       setPending(false);
+      if (redirectOnAuthError(caught)) return;
+      setError(errorMessage(caught, "Could not create the organisation"));
     }
   }
 

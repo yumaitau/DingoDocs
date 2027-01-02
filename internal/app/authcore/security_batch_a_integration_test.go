@@ -470,6 +470,8 @@ values ($1, $2, 'service', $3, $4, 'Scanner Key', 'dd_svc_ok', $5, array['findin
 		// Disable 2FA from b1 (first mark enabled) -> b2's session must end.
 		_, _ = h.pool.Exec(ctx, `update users set two_factor_enabled = true where id = $1`, uID)
 		_, _ = h.pool.Exec(ctx, `update two_factor set verified = true where user_id = $1`, uID)
+		// Both browsers signed in with the code.
+		_, _ = h.pool.Exec(ctx, `update sessions set auth_method = 'password_2fa' where user_id = $1`, uID)
 		dis := b1.do("POST", "/api/auth/two-factor/disable", map[string]any{"password": pw}, ip(70))
 		if dis.status != 200 {
 			t.Fatalf("2fa disable: %d %s", dis.status, dis.raw)
@@ -1747,6 +1749,10 @@ values ($1, $2, now() + interval '1 hour', now() + interval '1 hour', $3)`, targ
 		own := h.signIn(adminEmail, curPW, ip(201))
 		pkID := uuid.NewString()
 		if _, err := h.pool.Exec(ctx, `insert into passkeys (id, user_id, name, public_key, credential_id, counter) values ($1, $2, 'Admin Key', 'pk', $3, 0)`, pkID, adminID, "cred-"+pkID); err != nil {
+			t.Fatal(err)
+		}
+		// Signed in with the passkey.
+		if _, err := h.pool.Exec(ctx, `update sessions set auth_method = 'passkey' where user_id = $1`, adminID); err != nil {
 			t.Fatal(err)
 		}
 		if r := own.do("POST", "/api/auth/passkey/delete-passkey", map[string]any{"id": pkID}, ip(202)); r.status != 200 {

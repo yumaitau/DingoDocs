@@ -62,6 +62,7 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 	e := &Engine{
 		d:                        d,
 		secret:                   d.Config.AuthSecret,
+		previousSecret:           d.Config.PreviousAuthSecret,
 		names:                    d.Sessions.Names,
 		production:               d.Config.Production,
 		localIPFallback:          env == "development" || env == "dev" || env == "test" || d.Config.Get("TEST") == "true" || env == "",
@@ -161,6 +162,7 @@ func (e *Engine) registerEndpoints() {
 	e.add("/admin/revoke-user-sessions", post, e.adminRevokeUserSessions)
 	e.add("/admin/remove-user", post, e.adminRemoveUser)
 	e.add("/admin/set-user-password", post, e.adminSetUserPassword)
+	e.add("/admin/reset-second-factors", post, e.adminResetSecondFactors)
 	e.add("/admin/has-permission", post, e.adminHasPermission)
 }
 

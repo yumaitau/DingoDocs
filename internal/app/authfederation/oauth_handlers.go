@@ -15,6 +15,7 @@ import (
 
 	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/logx"
 )
@@ -237,6 +238,35 @@ func authParams(body map[string]any, state, verifier, nonce, redirectURI string)
 	return p
 }
 
+// sessionProvenance records which identity provider signed the person in. The
+// tenant comes only from the ID token: it was checked against the provider's
+// keys, or received from its token endpoint directly.
+func sessionProvenance(provider OAuthProvider, idToken string) session.AuthProvenance {
+	return session.AuthProvenance{
+		Method:     provider.AuthMethod(),
+		ProviderID: provider.ID(),
+		Issuer:     provider.SessionIssuer(),
+		ClientID:   provider.ClientID(),
+		Tenant:     idTokenTenant(provider.SessionIssuer(), idToken),
+	}
+}
+
+// idTokenTenant is Google's hd (Workspace domain) or Microsoft's tid
+// (directory); "" for every other issuer and for personal accounts.
+func idTokenTenant(issuer, idToken string) string {
+	if idToken == "" || issuer == "" {
+		return ""
+	}
+	claims := decodeJWTClaims(idToken)
+	switch kind, _ := authz.ClassifyOIDCIssuer(issuer); kind {
+	case authz.OIDCIssuerGoogle:
+		return strings.ToLower(strings.TrimSpace(strOf(claims["hd"])))
+	case authz.OIDCIssuerMicrosoft:
+		return strings.ToLower(strings.TrimSpace(strOf(claims["tid"])))
+	}
+	return ""
+}
+
 func (h *handler) signInWithIDToken(w http.ResponseWriter, r *http.Request, provider OAuthProvider, body, idt map[string]any) {
 	if !provider.SupportsIDToken() {
 		writeBAError(w, &baError{Status: 404, Code: "ID_TOKEN_NOT_SUPPORTED", Message: "id_token not supported"})
@@ -266,7 +296,8 @@ func (h *handler) signInWithIDToken(w http.ResponseWriter, r *http.Request, prov
 		return
 	}
 	cb, _ := str(body, "callbackURL")
-	res, err := h.handleOAuthUserInfo(r.Context(), r, info.User, provider.ID(), accountID, &OAuthTokens{IDToken: token, AccessToken: accessToken}, cb, false, "/sign-in/social")
+	prov := sessionProvenance(provider, token)
+	res, err := h.handleOAuthUserInfo(r.Context(), r, info.User, provider.ID(), accountID, &OAuthTokens{IDToken: token, AccessToken: accessToken}, cb, false, "/sign-in/social", prov)
 	if err != nil {
 		h.writeErr(w, r, err)
 		return
@@ -321,7 +352,7 @@ func (h *handler) findAccountByKey(ctx context.Context, providerID, accountID st
 	return &a, nil
 }
 
-func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user OAuthUser, providerID, accountID string, tokens *OAuthTokens, callbackURL string, disableSignUp bool, path string) (*oauthResult, error) {
+func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user OAuthUser, providerID, accountID string, tokens *OAuthTokens, callbackURL string, disableSignUp bool, path string, prov session.AuthProvenance) (*oauthResult, error) {
 	email := strings.ToLower(user.Email)
 	owned, err := h.findAccountByKey(ctx, providerID, accountID)
 	if err != nil {
@@ -370,7 +401,7 @@ func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user
 		// linking a new OAuth provider or mutating stored account tokens.
 		activeBan := banned && (banExpires == nil || !banExpires.Before(now))
 		if disabledAt != nil || activeBan || (twoFactorEnabled && path != "") {
-			sess, err := h.createSession(ctx, r, userID, path, nil)
+			sess, err := h.createSession(ctx, r, userID, path, nil, prov)
 			if err != nil {
 				return nil, err
 			}
@@ -454,7 +485,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 	sess := earlySess
 	if sess == nil {
 		var err error
-		sess, err = h.createSession(ctx, r, userID, path, nil)
+		sess, err = h.createSession(ctx, r, userID, path, nil, prov)
 		if err != nil {
 			return nil, err
 		}
@@ -588,7 +619,8 @@ func (h *handler) callbackOAuth(w http.ResponseWriter, r *http.Request) {
 		h.redirectError(w, errorURL, "email_not_found", "")
 		return
 	}
-	res, err := h.handleOAuthUserInfo(r.Context(), r, info.User, provider.ID(), accountID, tokens, data.CallbackURL, false, "/callback/:id")
+	prov := sessionProvenance(provider, tokens.IDToken)
+	res, err := h.handleOAuthUserInfo(r.Context(), r, info.User, provider.ID(), accountID, tokens, data.CallbackURL, false, "/callback/:id", prov)
 	if err != nil {
 		var guard *errSecondFactorRedirect
 		var be *baError
@@ -664,7 +696,7 @@ func (h *handler) linkOAuthAccount(ctx context.Context, link *linkData, user OAu
 	if link.EncryptedSessionToken == "" {
 		return "unable_to_link_account", ""
 	}
-	token, err := SymmetricDecrypt(DerivePurposeKey(h.secret, "oauth-link-session-token"), link.EncryptedSessionToken)
+	token, _, err := decryptPurposeAny(h.allSecrets(), "oauth-link-session-token", link.EncryptedSessionToken)
 	if err != nil {
 		return "unable_to_link_account", ""
 	}
@@ -738,7 +770,7 @@ func mergeScopes(stored *string, incoming []string) string {
 // Session-bound endpoints.
 
 func (h *handler) requireSession(w http.ResponseWriter, r *http.Request) *session.Result {
-	res, err := h.sessions.Get(r.Context(), w, r, session.Options{})
+	res, err := h.sessions.Get(r.Context(), w, r, session.Options{DisableRefresh: session.IsBackgroundRequest(r)})
 	if err != nil {
 		h.internalError(w, r, err)
 		return nil
@@ -1087,7 +1119,7 @@ from accounts where user_id = $1 and id::text = $2`, userID, sel.AccountID).Scan
 }
 
 func (h *handler) tokenSession(w http.ResponseWriter, r *http.Request) *session.Result {
-	res, err := h.sessions.Get(r.Context(), w, r, session.Options{})
+	res, err := h.sessions.Get(r.Context(), w, r, session.Options{DisableRefresh: session.IsBackgroundRequest(r)})
 	if err != nil {
 		h.internalError(w, r, err)
 		return nil
@@ -1137,7 +1169,7 @@ func (h *handler) validAccessToken(ctx context.Context, a *fullAccount) (*access
 	var fresh *OAuthTokens
 	expired := a.AccessTokenExpiresAt != nil && a.AccessTokenExpiresAt.Sub(h.now()) < 5*time.Second
 	if a.RefreshToken != nil && *a.RefreshToken != "" && expired {
-		rt, err := decryptToken(h.secret, *a.RefreshToken)
+		rt, rtIdx, _, err := decryptTokenAny(h.allSecrets(), *a.RefreshToken)
 		if err != nil {
 			return nil, failed
 		}
@@ -1152,6 +1184,13 @@ func (h *handler) validAccessToken(ctx context.Context, a *fullAccount) (*access
 		refresh := a.RefreshToken
 		if fresh.RefreshToken != "" {
 			enc, err := encryptToken(h.secret, fresh.RefreshToken)
+			if err != nil {
+				return nil, failed
+			}
+			refresh = &enc
+		} else if rtIdx > 0 || strings.HasPrefix(*a.RefreshToken, "$ba$") {
+			// Upgrade preserved refresh token from previous secret or $ba$ envelope to primary.
+			enc, err := encryptToken(h.secret, rt)
 			if err != nil {
 				return nil, failed
 			}
@@ -1185,9 +1224,15 @@ func (h *handler) validAccessToken(ctx context.Context, a *fullAccount) (*access
 		if a.AccessToken != nil {
 			raw = *a.AccessToken
 		}
-		dec, err := decryptToken(h.secret, raw)
+		dec, atIdx, _, err := decryptTokenAny(h.allSecrets(), raw)
 		if err != nil {
 			return nil, failed
+		}
+		if atIdx > 0 || strings.HasPrefix(raw, "$ba$") {
+			if reenc, err := encryptToken(h.secret, dec); err == nil {
+				_, _ = h.db.System().Exec(ctx, `update accounts set access_token = $3, updated_at = $4 where id = $1 and user_id = $2 and access_token = $5`,
+					a.ID, a.UserID, reenc, h.now(), raw)
+			}
 		}
 		out.AccessToken = dec
 	}
@@ -1285,7 +1330,7 @@ func (h *handler) refreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failed := &baError{Status: 400, Code: "FAILED_TO_REFRESH_ACCESS_TOKEN", Message: "Failed to refresh access token"}
-	rt, err := decryptToken(h.secret, *a.RefreshToken)
+	rt, rtIdx, _, err := decryptTokenAny(h.allSecrets(), *a.RefreshToken)
 	if err != nil {
 		writeBAError(w, failed)
 		return
@@ -1303,6 +1348,14 @@ func (h *handler) refreshToken(w http.ResponseWriter, r *http.Request) {
 	storedRefresh := *a.RefreshToken
 	if tokens.RefreshToken != "" {
 		enc, err := encryptToken(h.secret, tokens.RefreshToken)
+		if err != nil {
+			writeBAError(w, failed)
+			return
+		}
+		storedRefresh = enc
+	} else if rtIdx > 0 || strings.HasPrefix(*a.RefreshToken, "$ba$") {
+		// Upgrade preserved refresh token from previous secret or $ba$ envelope to primary.
+		enc, err := encryptToken(h.secret, rt)
 		if err != nil {
 			writeBAError(w, failed)
 			return

@@ -50,6 +50,7 @@ import {
   markSigningOut,
   sessionQueryKey,
   useOptionalSessionRole,
+  useSession,
 } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { getDictionary } from "./i18n";
@@ -476,6 +477,7 @@ type InboxPayload = { notifications?: InboxItem[]; unreadCount?: number };
 
 function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   const navigate = useNavigate();
+  const mfaBlocked = useSession().data?.mfa?.blocked === true;
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const hasLoadedRef = useRef(false);
@@ -492,7 +494,9 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   }
 
   useEffect(() => {
-    if (hasLoadedRef.current && !open) return;
+    // Until the person has set up MFA the server refuses this, and every
+    // refusal is recorded. Opening the list still asks.
+    if ((hasLoadedRef.current || mfaBlocked) && !open) return;
     hasLoadedRef.current = true;
     let cancelled = false;
     api<InboxPayload>("/api/notifications")
@@ -515,7 +519,7 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, mfaBlocked]);
 
   useEffect(() => {
     if (!open) return;

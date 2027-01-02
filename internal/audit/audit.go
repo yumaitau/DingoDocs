@@ -46,7 +46,8 @@ func isSensitiveKey(k string) bool {
 // Longest texts kept in an audit row. The write-up fields, whose old and new
 // values are recorded, hold up to 20,000 characters.
 const (
-	maxColumnText   = 2_048
+	// target_id is part of an index, whose entries hold about 2,700 bytes.
+	maxColumnBytes  = 2_048
 	maxMetadataText = 20_000
 )
 
@@ -55,7 +56,7 @@ const (
 // belongs to. Redact cleans the texts inside the metadata.
 func clean(meta RequestMeta, e Event) (RequestMeta, Event) {
 	for _, text := range []*string{&meta.IPAddress, &meta.UserAgent, &meta.RequestID, &e.Action, &e.TargetType, &e.TargetID} {
-		*text = httpx.CleanText(*text, maxColumnText)
+		*text = httpx.CleanBytes(*text, maxColumnBytes)
 	}
 	return meta, e
 }
@@ -68,7 +69,7 @@ func Redact(value map[string]any) map[string]any {
 	}
 	out := make(map[string]any, len(value))
 	for k, v := range value {
-		k = httpx.CleanText(k, maxColumnText)
+		k = httpx.CleanBytes(k, maxColumnBytes)
 		if isSensitiveKey(k) {
 			out[k] = "[REDACTED]"
 			continue
@@ -84,7 +85,7 @@ func redactStringMap(value map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(value))
 	for k, v := range value {
-		k = httpx.CleanText(k, maxColumnText)
+		k = httpx.CleanBytes(k, maxColumnBytes)
 		if isSensitiveKey(k) {
 			out[k] = "[REDACTED]"
 			continue

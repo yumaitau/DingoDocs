@@ -47,6 +47,16 @@ param postgresAdminPassword string
 param betterAuthSecret string
 
 @secure()
+@description('Optional second sign-in secret, set only while betterAuthSecret is being changed (see docs/admin/admin-sops.md, "Changing the sign-in secret").')
+param betterAuthPreviousSecret string = ''
+
+@description('Optional SESSION_IDLE_MINUTES (1-1440). Empty keeps the limit stored in the installation.')
+param sessionIdleMinutes string = ''
+
+@description('Optional SESSION_ABSOLUTE_HOURS (1-24). Empty keeps the limit stored in the installation.')
+param sessionAbsoluteHours string = ''
+
+@secure()
 @description('AES-256 integration encryption key (minimum 32 random bytes).')
 param integrationEncryptionKey string
 
@@ -201,6 +211,8 @@ module keyVault 'modules/keyvault.bicep' = {
     logAnalyticsWorkspaceId: monitoring.outputs.workspaceId
     databaseUrl: 'postgres://${postgresAdminUser}:${uriComponent(postgresAdminPassword)}@${postgres.outputs.fqdn}:5432/dingodocs?sslmode=require'
     betterAuthSecret: betterAuthSecret
+    betterAuthPreviousSecret: betterAuthPreviousSecret
+    hasBetterAuthPreviousSecret: !empty(betterAuthPreviousSecret)
     integrationEncryptionKey: integrationEncryptionKey
     hasEntraSecret: !empty(entraClientId) && !empty(entraTenantId)
     hasSmtpSecret: !empty(smtpUser)
@@ -232,6 +244,9 @@ module containerApps 'modules/container-apps.bicep' = {
     keyVaultName: keyVault.outputs.keyVaultName
     databaseUrlSecretUri: keyVault.outputs.databaseUrlUri
     betterAuthSecretUri: keyVault.outputs.betterAuthUri
+    betterAuthPreviousSecretUri: keyVault.outputs.betterAuthPreviousUri
+    sessionIdleMinutes: sessionIdleMinutes
+    sessionAbsoluteHours: sessionAbsoluteHours
     integrationEncryptionKeySecretUri: keyVault.outputs.integrationEncryptionUri
     entraClientSecretUri: keyVault.outputs.entraSecretUri
     smtpPasswordSecretUri: keyVault.outputs.smtpSecretUri

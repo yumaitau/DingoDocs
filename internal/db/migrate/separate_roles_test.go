@@ -181,6 +181,19 @@ func (f *rolesFixture) checkApplication() {
 	}); err != nil {
 		f.t.Fatalf("write inside the organisation: %v", err)
 	}
+	// Adopting session limits changes this row; work inside an organisation may not.
+	if _, err := f.appPool.Exec(f.ctx, `update installation_settings set updated_at = now()`); err != nil {
+		f.t.Errorf("session limits as the application: %v", err)
+	}
+	if err := pgx.BeginFunc(f.ctx, f.appPool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(f.ctx, "set local role dingodocs_tenant"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(f.ctx, `update installation_settings set updated_at = now()`)
+		return err
+	}); !refused(err) {
+		f.t.Errorf("session limits as dingodocs_tenant: %v, want permission denied", err)
+	}
 	// Background work reads across organisations.
 	var clients, events int
 	if err := f.appPool.QueryRow(f.ctx, `select (select count(*) from clients where organisation_id=$1), (select count(*) from audit_events where organisation_id=$1)`, org).Scan(&clients, &events); err != nil || clients != 1 || events != 1 {
@@ -189,7 +202,7 @@ func (f *rolesFixture) checkApplication() {
 	for _, role := range []string{f.appRole, "dingodocs_tenant"} {
 		for _, stmt := range []string{
 			`update audit_events set action = 'changed'`, `delete from audit_events`, `truncate audit_events cascade`,
-			`alter table audit_events disable trigger all`, `delete from siem_deliveries`, `create table public.extra (id int)`,
+			`alter table audit_events disable trigger all`, `delete from siem_deliveries`, `delete from installation_settings`, `create table public.extra (id int)`,
 		} {
 			err := pgx.BeginFunc(f.ctx, f.appPool, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(f.ctx, "set local role "+role); err != nil {

@@ -557,7 +557,7 @@ func TestSessionAndUserHooksMapPortErrors(t *testing.T) {
 	d := &app.Deps{Services: &app.Services{}}
 	d.Services.SetAuthSessions(&fakeAuthSessions{})
 	h := &handler{deps: d}
-	_, err := h.createSession(context.Background(), httptest.NewRequest("GET", "/", nil), "u", "/callback/:id", nil)
+	_, err := h.createSession(context.Background(), httptest.NewRequest("GET", "/", nil), "u", "/callback/:id", nil, session.AuthProvenance{})
 	var guard *errSecondFactorRedirect
 	if !errors.As(err, &guard) || guard.Location != "http://localhost:3000/sign-in?error=two_factor_required" {
 		t.Fatalf("second-factor redirect: %v", err)
@@ -988,5 +988,58 @@ func TestLinkSessionValidChecksExpiryAbsoluteExpiryAndBan(t *testing.T) {
 	disabled.User.DisabledAt = &past
 	if linkSessionValid(&disabled, "user-1", now) {
 		t.Fatal("disabled user must fail")
+	}
+}
+
+func TestFederationDualSecretRotationHelpers(t *testing.T) {
+	secretA := "test-fed-key-alpha-" + strings.Repeat("a", 24)
+	secretB := "test-fed-key-bravo-" + strings.Repeat("b", 24)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+
+	// RelayState signed with A verifies under [B, A], expires cleanly, and fails under [B].
+	relay := SignRelayState(secretA, "org-1", "/engagements/123", now)
+	if got := VerifyRelayStateAny([]string{secretB, secretA}, "org-1", relay, now.Add(time.Minute)); got != "/engagements/123" {
+		t.Fatalf("VerifyRelayStateAny([B,A]) = %q, want /engagements/123", got)
+	}
+	if got := VerifyRelayStateAny([]string{secretB}, "org-1", relay, now.Add(time.Minute)); got != "/dashboard" {
+		t.Fatalf("VerifyRelayStateAny([B]) = %q, want /dashboard fallback", got)
+	}
+	if got := VerifyRelayStateAny([]string{secretB, secretA}, "org-1", relay, now.Add(20*time.Minute)); got != "/dashboard" {
+		t.Fatalf("expired RelayState = %q, want /dashboard", got)
+	}
+
+	// SymmetricDecryptAny + decryptTokenAny + decryptPurposeAny across [B, A].
+	encTok, err := encryptToken(secretA, "ya29.access-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, idx, encrypted, err := decryptTokenAny([]string{secretB, secretA}, encTok)
+	if err != nil || plain != "ya29.access-token" || idx != 1 || !encrypted {
+		t.Fatalf("decryptTokenAny = (%q, %d, %v, %v)", plain, idx, encrypted, err)
+	}
+	// Legacy plaintext token (non-hex and short <80-char hex) passes through unchanged without error.
+	legacy, lIdx, lEnc, err := decryptTokenAny([]string{secretB}, "gho_legacy_token")
+	if err != nil || legacy != "gho_legacy_token" || lIdx != 0 || lEnc {
+		t.Fatalf("legacy plaintext token = (%q, %d, %v, %v)", legacy, lIdx, lEnc, err)
+	}
+	shortHex := strings.Repeat("ab", 32)
+	legacyHex, lhIdx, lhEnc, err := decryptTokenAny([]string{secretB}, shortHex)
+	if err != nil || legacyHex != shortHex || lhIdx != 0 || lhEnc {
+		t.Fatalf("legacy short hex plaintext token = (%q, %d, %v, %v)", legacyHex, lhIdx, lhEnc, err)
+	}
+	// Versioned "$ba$<ver>$<hex>" envelope decrypts cleanly across [B, A].
+	verTok := "$ba$1$" + encTok
+	vPlain, vIdx, vEnc, err := decryptTokenAny([]string{secretB, secretA}, verTok)
+	if err != nil || vPlain != "ya29.access-token" || vIdx != 1 || !vEnc {
+		t.Fatalf("decryptTokenAny($ba$) = (%q, %d, %v, %v)", vPlain, vIdx, vEnc, err)
+	}
+	// Purpose-keyed ciphertext (OAuth proxy / link session token).
+	encPurpose, err := SymmetricEncrypt(DerivePurposeKey(secretA, "oauth-link-session-token"), "sess-tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPurpose, pIdx, err := decryptPurposeAny([]string{secretB, secretA}, "oauth-link-session-token", encPurpose)
+	if err != nil || gotPurpose != "sess-tok" || pIdx != 1 {
+		t.Fatalf("decryptPurposeAny = (%q, %d, %v)", gotPurpose, pIdx, err)
 	}
 }

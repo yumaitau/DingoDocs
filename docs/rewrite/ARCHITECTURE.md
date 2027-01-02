@@ -231,12 +231,30 @@ directions (JS verifies Go hashes and cookies):
   `encodeURIComponent(token + "." + base64(HMAC-SHA256(secret, token)))`.
   The signature is 44 chars and ends in `=`. On read, the value is URI-decoded
   and split at the last `.`; an invalid signature counts as no session.
-- **Attributes**: `Max-Age=28800; Path=/; HttpOnly; [Secure;] SameSite=Lax`,
+- **Attributes**: `Max-Age=<idle limit in seconds>; Path=/; HttpOnly; [Secure;] SameSite=Lax`,
   in better-call's attribute order. `Secure` is set when prefixed or when
   `NODE_ENV=production`.
 - **Session row**: `sessions.token` is `generateId(32)` (a–z, A–Z, 0–9).
-  `expires_at` is now + 8h (24h with dont_remember). Sliding refresh applies
-  when `expires_at - 8h + 1h <= now`. Expired rows are deleted and their
+  `expires_at` is now + the idle limit, never later than
+  `absolute_expires_at` (sign-in + the absolute limit). The limits come from
+  `SESSION_IDLE_MINUTES` / `SESSION_ABSOLUTE_HOURS`, otherwise from
+  `installation_settings`: 15 minutes and 12 hours on new installations, 8 and
+  12 hours on upgraded ones (`legacy_preserved`) until somebody adopts the
+  new ones. Only on the latter, a session with dont_remember lasts until its
+  absolute limit and never slides. Sliding refresh applies when
+  `expires_at - idle + min(1h, idle/5) <= now` (at least 30 seconds), and not
+  for background polls (`X-DingoDocs-Background: 1`).
+- **Changed limits**: `sessions.idle_limit_seconds` is the longest inactivity
+  a session may ever have and is only ever lowered (NULL: written by an
+  earlier version). `ShortenSessions` lowers both expiry times at start-up
+  (`server.ApplySessionLimits`), when limits are adopted, when a server takes
+  over new limits (read every 30 seconds), and when a longer session is used.
+  Raising the limits never changes an existing session. Impersonation sessions
+  have a fixed hour and are left alone.
+- **How a session was signed in**: `auth_method` and the provider columns
+  (`session.AuthProvenance`). `passkey` means the authenticator verified the
+  user; `passkey_unverified` never satisfies MFA. `authcore/factors.go` holds
+  the rule for changing second factors. Expired rows are deleted and their
   cookies cleared. **Cookie cache is disabled** (a stray `session_data` is
   cleared).
 - **DingoDocs extras**: `absolute_expires_at` caps session life (the row is
@@ -246,6 +264,7 @@ directions (JS verifies Go hashes and cookies):
   in `accounts.password` (provider `credential`).
 - **Secret**: `BETTER_AUTH_SECRET`; the development fallback outside
   production; placeholders are rejected in production.
+  `BETTER_AUTH_PREVIOUS_SECRET` is a second secret accepted for reading only.
   (`BETTER_AUTH_SECRETS` versioned secrets are not used by DingoDocs and
   not supported.)
 
@@ -545,7 +564,9 @@ Go build always works. Behaviour:
 
 Same env names as `.env.example` (`internal/config`): `NODE_ENV`
 (`production` switches on the production rules), `PORT` (3000), `HOSTNAME`,
-`DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `TRUSTED_ORIGINS`,
+`DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_PREVIOUS_SECRET`,
+`BETTER_AUTH_URL`, `TRUSTED_ORIGINS`, `SESSION_IDLE_MINUTES`,
+`SESSION_ABSOLUTE_HOURS`,
 `REQUIRE_EMAIL_VERIFICATION`, `SIGN_UP_MODE`, provider vars, `STORAGE_*`,
 `S3_*`, `AZURE_*`, `SMTP_*`, `EMAIL_*`, `SES_REGION`, `CRON_TIMEZONE`,
 `JOB_*`, `MAX_UPLOAD_*`, `AI_ENABLED`, `OLLAMA_BASE_URL`,

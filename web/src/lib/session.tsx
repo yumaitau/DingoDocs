@@ -49,15 +49,36 @@ export type ActiveOrganisation = {
   timeZone: string;
 };
 
+export type SessionLimits = {
+  idleSeconds: number;
+  absoluteSeconds: number;
+  source: "new_install_default" | "legacy_preserved" | "configured" | string;
+};
+
 export type AppSession = {
   user: SessionUser;
-  session: { id: string; expiresAt: string; createdAt: string };
+  session: {
+    id: string;
+    expiresAt: string;
+    createdAt: string;
+    /** Durations at the time of the response, so clocks need not agree. */
+    expiresInSeconds?: number;
+    absoluteExpiresInSeconds?: number;
+  };
   /** null => the user has no membership (layouts redirect to /onboarding). */
   organisation: ActiveOrganisation | null;
   /** True for client_user / client_administrator (portal users). */
   isClient: boolean;
   /** MFA enforcement for the active organisation. */
-  mfa: { inScope: boolean; satisfied: boolean; blocked: boolean };
+  mfa: {
+    inScope: boolean;
+    satisfied: boolean;
+    blocked: boolean;
+    /** What a blocked person with a passkey does next. */
+    message?: string;
+  };
+  /** Active installation session timeout policy. */
+  sessionLimits?: SessionLimits;
   /** Set when the active membership revoked this session. */
   revoked?: boolean;
 };

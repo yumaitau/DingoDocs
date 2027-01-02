@@ -1098,13 +1098,13 @@ func TestMigration0025To0026UpgradeAndRollbackCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Apply full migrations (0026 only should run).
+	// 2. Apply the rest: 0026 and everything after it.
 	resPost, err := migrate.Run(ctx, upgPool, migrations.FS)
 	if err != nil {
 		t.Fatalf("migrate to 0026: %v", err)
 	}
-	if len(resPost.Applied) != 1 || resPost.Applied[0] != "0026_audit_siem_and_hardening" {
-		t.Fatalf("expected only 0026 applied, got %v", resPost.Applied)
+	if len(resPost.Applied) != len(journal.Entries)-26 || resPost.Applied[0] != "0026_audit_siem_and_hardening" {
+		t.Fatalf("expected 0026 and later applied, got %v", resPost.Applied)
 	}
 
 	// 3. Verify pre-existing data survived intact, TRUNCATE CASCADE is now refused, and

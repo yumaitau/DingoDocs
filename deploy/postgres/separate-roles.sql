@@ -159,6 +159,11 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.siem_deliveries TO %I', app_role);
     EXECUTE format('GRANT INSERT ON TABLE public.siem_deliveries TO %I', tenant_role);
   END IF;
+  IF to_regclass('public.installation_settings') IS NOT NULL THEN
+    EXECUTE format('REVOKE ALL ON TABLE public.installation_settings FROM PUBLIC, %I, %I', app_role, tenant_role);
+    EXECUTE format('GRANT SELECT, UPDATE ON TABLE public.installation_settings TO %I', app_role);
+    EXECUTE format('GRANT SELECT ON TABLE public.installation_settings TO %I', tenant_role);
+  END IF;
 
   -- 6. Check the result. An error here undoes everything above.
   IF pg_has_role(app_role, owner_role, 'MEMBER') THEN

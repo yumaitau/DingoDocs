@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/auth/session"
 )
 
 // Port of better-auth's oAuthProxy() plugin with no options: the proxy only
@@ -101,6 +103,10 @@ type proxyPayload struct {
 	Account struct {
 		ProviderID            string     `json:"providerId"`
 		AccountID             string     `json:"accountId"`
+		AuthMethod            string     `json:"authMethod,omitempty"`
+		Issuer                string     `json:"issuer,omitempty"`
+		ClientID              string     `json:"clientId,omitempty"`
+		Tenant                string     `json:"tenant,omitempty"`
 		AccessToken           string     `json:"accessToken,omitempty"`
 		RefreshToken          string     `json:"refreshToken,omitempty"`
 		IDToken               string     `json:"idToken,omitempty"`
@@ -123,7 +129,7 @@ func (h *handler) oauthProxyCallback(w http.ResponseWriter, r *http.Request, pro
 	if state == "" {
 		return false
 	}
-	plain, err := SymmetricDecrypt(DerivePurposeKey(h.secret, "oauth-proxy-package"), state)
+	plain, _, err := decryptPurposeAny(h.allSecrets(), "oauth-proxy-package", state)
 	if err != nil {
 		return false
 	}
@@ -131,7 +137,7 @@ func (h *handler) oauthProxyCallback(w http.ResponseWriter, r *http.Request, pro
 	if json.Unmarshal([]byte(plain), &pkg) != nil || !pkg.IsOAuthProxy || pkg.State == "" || pkg.StateCookie == "" {
 		return false
 	}
-	rawState, err := SymmetricDecrypt(DerivePurposeKey(h.secret, "oauth-proxy-state"), pkg.StateCookie)
+	rawState, _, err := decryptPurposeAny(h.allSecrets(), "oauth-proxy-state", pkg.StateCookie)
 	if err != nil {
 		return false
 	}
@@ -183,6 +189,8 @@ func (h *handler) oauthProxyCallback(w http.ResponseWriter, r *http.Request, pro
 	p.UserInfo.ID, p.UserInfo.Email, p.UserInfo.Name, p.UserInfo.Image, p.UserInfo.EmailVerified = accountID, info.User.Email, info.User.Name, info.User.Image, info.User.EmailVerified
 	p.Profile, p.Scopes = info.Data, tokens.Scopes
 	p.Account.ProviderID, p.Account.AccountID = provider.ID(), accountID
+	prov := sessionProvenance(provider, tokens.IDToken)
+	p.Account.AuthMethod, p.Account.Issuer, p.Account.ClientID, p.Account.Tenant = prov.Method, prov.Issuer, prov.ClientID, prov.Tenant
 	p.Account.AccessToken, p.Account.RefreshToken, p.Account.IDToken = tokens.AccessToken, tokens.RefreshToken, tokens.IDToken
 	p.Account.AccessTokenExpiresAt, p.Account.RefreshTokenExpiresAt = tokens.AccessTokenExpiresAt, tokens.RefreshTokenExpiresAt
 	p.Account.Scope = strings.Join(tokens.Scopes, ",")
@@ -242,7 +250,7 @@ func (h *handler) oauthProxyCompletion(w http.ResponseWriter, r *http.Request) {
 		h.redirectError(w, defaultErrorURL, "missing_profile", "")
 		return
 	}
-	plain, err := SymmetricDecrypt(DerivePurposeKey(h.secret, "oauth-proxy-profile"), profile)
+	plain, _, err := decryptPurposeAny(h.allSecrets(), "oauth-proxy-profile", profile)
 	if err != nil {
 		h.redirectError(w, defaultErrorURL, "invalid_profile", "")
 		return
@@ -284,7 +292,27 @@ func (h *handler) oauthProxyCompletion(w http.ResponseWriter, r *http.Request) {
 		redirect(w, p.CallbackURL)
 		return
 	}
-	res, err := h.handleOAuthUserInfo(r.Context(), r, user, p.Account.ProviderID, p.Account.AccountID, tokens, p.CallbackURL, p.DisableSignUp, "/callback/:id/oauth-proxy")
+	prov := session.AuthProvenance{
+		Method:     p.Account.AuthMethod,
+		ProviderID: p.Account.ProviderID,
+		Issuer:     p.Account.Issuer,
+		ClientID:   p.Account.ClientID,
+		Tenant:     p.Account.Tenant,
+	}
+	if prov.Method == "" {
+		if provider := h.providers.get(r.Context(), p.Account.ProviderID); provider != nil {
+			prov.Method = provider.AuthMethod()
+			if prov.Issuer == "" {
+				prov.Issuer = provider.SessionIssuer()
+			}
+			if prov.ClientID == "" {
+				prov.ClientID = provider.ClientID()
+			}
+		} else {
+			prov.Method = "oauth"
+		}
+	}
+	res, err := h.handleOAuthUserInfo(r.Context(), r, user, p.Account.ProviderID, p.Account.AccountID, tokens, p.CallbackURL, p.DisableSignUp, "/callback/:id/oauth-proxy", prov)
 	if err != nil {
 		var be *baError
 		var guard *errSecondFactorRedirect

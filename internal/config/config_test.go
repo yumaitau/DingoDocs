@@ -238,3 +238,96 @@ func TestValidateForServeSIEMWebhookURL(t *testing.T) {
 		t.Fatalf("dev should accept HTTP SIEM_WEBHOOK_URL: %v", err)
 	}
 }
+
+func TestSessionLimitsAndPreviousAuthSecretValidation(t *testing.T) {
+	authSecret := strings.Repeat("a", 40)
+	prevSecret := strings.Repeat("c", 40)
+	integrationKey := strings.Repeat("b", 40)
+
+	// Valid dual-secret rotation + session overrides.
+	cfg, err := FromEnv(env(map[string]string{
+		"NODE_ENV":                    "production",
+		"DATABASE_URL":                "postgres://u:p@localhost:5432/d",
+		"BETTER_AUTH_SECRET":          authSecret,
+		"BETTER_AUTH_PREVIOUS_SECRET": prevSecret,
+		"INTEGRATION_ENCRYPTION_KEY":  integrationKey,
+		"SESSION_IDLE_MINUTES":        "15",
+		"SESSION_ABSOLUTE_HOURS":      "12",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateForServe(); err != nil {
+		t.Fatalf("valid dual-secret + session overrides rejected: %v", err)
+	}
+	if cfg.SessionIdleMinutes != 15 || cfg.SessionAbsoluteHours != 12 {
+		t.Fatalf("session limits = (%d, %d)", cfg.SessionIdleMinutes, cfg.SessionAbsoluteHours)
+	}
+	secrets := cfg.AuthSecrets()
+	if len(secrets) != 2 || secrets[0] != authSecret || secrets[1] != prevSecret {
+		t.Fatalf("AuthSecrets = %v", secrets)
+	}
+	hasPrevWarn := false
+	for _, w := range cfg.ProductionWarnings() {
+		if w.Event == "config.previous_auth_secret_configured" {
+			hasPrevWarn = true
+		}
+	}
+	if !hasPrevWarn {
+		t.Fatal("expected config.previous_auth_secret_configured warning")
+	}
+
+	// Invalid cases.
+	badCases := map[string]map[string]string{
+		"idle zero": {
+			"DATABASE_URL": "postgres://u:p@localhost:5432/d", "SESSION_IDLE_MINUTES": "0",
+		},
+		"idle over 1440": {
+			"DATABASE_URL": "postgres://u:p@localhost:5432/d", "SESSION_IDLE_MINUTES": "1441",
+		},
+		"idle non-integer": {
+			"DATABASE_URL": "postgres://u:p@localhost:5432/d", "SESSION_IDLE_MINUTES": "15m",
+		},
+		"absolute zero": {
+			"DATABASE_URL": "postgres://u:p@localhost:5432/d", "SESSION_ABSOLUTE_HOURS": "0",
+		},
+		"absolute over 24": {
+			"DATABASE_URL": "postgres://u:p@localhost:5432/d", "SESSION_ABSOLUTE_HOURS": "25",
+		},
+		"idle exceeds absolute": {
+			"DATABASE_URL": "postgres://u:p@localhost:5432/d", "SESSION_IDLE_MINUTES": "180", "SESSION_ABSOLUTE_HOURS": "2",
+		},
+		"prod short previous secret": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": "too-short",
+			"INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		},
+		"prod placeholder previous secret": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": "replace-with-at-least-32-random-bytes",
+			"INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		},
+		"prod duplicate previous secret": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": authSecret,
+			"INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		},
+		"dev duplicate previous secret": {
+			"NODE_ENV": "development", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "BETTER_AUTH_PREVIOUS_SECRET": authSecret,
+		},
+		"dev previous secret equals default fallback": {
+			"NODE_ENV": "test", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_PREVIOUS_SECRET": DevelopmentAuthSecret,
+		},
+	}
+	for name, vars := range badCases {
+		c, err := FromEnv(env(vars))
+		if err != nil {
+			t.Fatalf("%s FromEnv: %v", name, err)
+		}
+		if err := c.ValidateForServe(); err == nil {
+			t.Fatalf("%s: expected ValidateForServe error", name)
+		}
+	}
+}

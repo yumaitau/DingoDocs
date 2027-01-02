@@ -33,18 +33,25 @@ const (
 	siemRejectedAttempts = 10
 )
 
-// siemGivesUp decides after a failed attempt whether the event is set aside
-// (dead_letter). It is kept and ResendSIEM can queue it again.
-func siemGivesUp(err error, row siemDeliveryRow) bool {
-	limit := row.MaxAttempts
+// siemRefusedContent reports an answer that is about the event itself, so that
+// sending the same event again will hardly change it.
+func siemRefusedContent(err error) bool {
 	var answer *outbound.HTTPError
-	if errors.As(err, &answer) {
-		switch answer.Status {
-		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
-			limit = min(limit, siemRejectedAttempts)
-		}
+	if !errors.As(err, &answer) {
+		return false
 	}
-	return row.Attempts >= limit
+	switch answer.Status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
+}
+
+// siemGivesUp decides after a failed attempt whether the event is set aside
+// (dead_letter). It is kept and ResendSIEM can queue it again. Only refusals of
+// the content count towards their limit, not the attempts of an outage before.
+func siemGivesUp(err error, row siemDeliveryRow) bool {
+	return row.Attempts >= row.MaxAttempts || siemRefusedContent(err) && row.ContentRefusals+1 >= siemRejectedAttempts
 }
 
 // SIEMStatus reports the current state of durable SIEM audit delivery.
@@ -105,7 +112,9 @@ type siemDeliveryRow struct {
 	Payload      []byte
 	Attempts     int
 	MaxAttempts  int
-	LockedAt     time.Time
+	// ContentRefusals counts the earlier answers about the event itself.
+	ContentRefusals int
+	LockedAt        time.Time
 }
 
 // StartSIEMWorker launches a background goroutine that drains siem_deliveries
@@ -188,7 +197,7 @@ set status = 'running',
     locked_at = $1
 from due
 where s.id = due.id
-returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at`
+returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at, s.content_refusals`
 			args = []any{now, staleBefore, limit}
 		} else {
 			query = `with due as (
@@ -205,7 +214,7 @@ set status = 'running',
     locked_at = now()
 from due
 where s.id = due.id
-returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at`
+returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locked_at, s.content_refusals`
 			args = []any{limit}
 		}
 		rows, err := l.DB.Q(ctx).Query(ctx, query, args...)
@@ -215,7 +224,7 @@ returning s.id, s.audit_event_id, s.payload, s.attempts, s.max_attempts, s.locke
 		defer rows.Close()
 		for rows.Next() {
 			var r siemDeliveryRow
-			if err := rows.Scan(&r.ID, &r.AuditEventID, &r.Payload, &r.Attempts, &r.MaxAttempts, &r.LockedAt); err != nil {
+			if err := rows.Scan(&r.ID, &r.AuditEventID, &r.Payload, &r.Attempts, &r.MaxAttempts, &r.LockedAt, &r.ContentRefusals); err != nil {
 				return err
 			}
 			claimed = append(claimed, r)
@@ -297,6 +306,10 @@ where id = $1 and status = 'running' and locked_at = $2 and attempts = $3`
 		}
 
 		errText := classifySIEMError(deliverErr)
+		refusals := row.ContentRefusals
+		if siemRefusedContent(deliverErr) {
+			refusals++
+		}
 		if siemGivesUp(deliverErr, row) {
 			var (
 				query string
@@ -358,9 +371,10 @@ set status = 'retrying',
     available_at = $4,
     failed_at = $5,
     locked_at = null,
-    last_error = $6
+    last_error = $6,
+    content_refusals = $7
 where id = $1 and status = 'running' and locked_at = $2 and attempts = $3`
-			args = []any{row.ID, row.LockedAt, row.Attempts, nextAt, doneAt, errText}
+			args = []any{row.ID, row.LockedAt, row.Attempts, nextAt, doneAt, errText, refusals}
 		} else {
 			nextAt = time.Now().UTC().Add(backoff)
 			query = `update siem_deliveries
@@ -368,9 +382,10 @@ set status = 'retrying',
     available_at = now() + ($4 * interval '1 second'),
     failed_at = now(),
     locked_at = null,
-    last_error = $5
+    last_error = $5,
+    content_refusals = $6
 where id = $1 and status = 'running' and locked_at = $2 and attempts = $3`
-			args = []any{row.ID, row.LockedAt, row.Attempts, int(backoff / time.Second), errText}
+			args = []any{row.ID, row.LockedAt, row.Attempts, int(backoff / time.Second), errText, refusals}
 		}
 		tag, err := l.DB.System().Exec(dbCtx, query, args...)
 		dbCancel()

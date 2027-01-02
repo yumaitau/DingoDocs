@@ -174,7 +174,7 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	email := "session-fixture-" + GenerateID(8) + "@example.invalid"
 	var userID string
 	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified) values ('Fixture', $1, true) returning id`, email).Scan(&userID); err != nil {
@@ -344,5 +344,492 @@ func TestMultiHeaderCookieParsing(t *testing.T) {
 	}
 	if got := CookieHeader(nil); got != "" {
 		t.Fatalf("CookieHeader(nil) = %q, want empty", got)
+	}
+}
+
+func TestSlideThresholdAndDualSecretCookies(t *testing.T) {
+	cases := []struct {
+		idle time.Duration
+		want time.Duration
+	}{
+		{0, time.Hour},                       // default 8h -> 1h
+		{8 * time.Hour, time.Hour},           // 8h/5=96m capped at 1h
+		{15 * time.Minute, 3 * time.Minute},  // 15m/5=3m
+		{60 * time.Second, 30 * time.Second}, // 60s/5=12s floored at 30s
+	}
+	for _, tc := range cases {
+		st := &Store{IdleTimeout: tc.idle}
+		if got := st.SlideThreshold(); got != tc.want {
+			t.Fatalf("SlideThreshold(%v) = %v, want %v", tc.idle, got, tc.want)
+		}
+	}
+
+	secretA := "test-cookie-key-alpha-" + strings.Repeat("a", 20)
+	secretB := "test-cookie-key-bravo-" + strings.Repeat("b", 20)
+	names := Names(false)
+	signedA := SignCookieValue("tok-rotate", secretA)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Cookie", names.SessionToken+"="+signedA)
+
+	tok, idx, ok := ReadSignedTokenAny(req, names, []string{secretB, secretA})
+	if !ok || tok != "tok-rotate" || idx != 1 {
+		t.Fatalf("ReadSignedTokenAny = (%q, %d, %v), want (tok-rotate, 1, true)", tok, idx, ok)
+	}
+	if _, _, ok := ReadSignedTokenAny(req, names, []string{secretB}); ok {
+		t.Fatal("cookie signed with A must fail once A is removed")
+	}
+}
+
+func TestStoreIdleLimitsBackgroundPollDontRememberAndSecretResign(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	email := "session-idle-" + GenerateID(8) + "@example.invalid"
+	var userID string
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified) values ('Idle User', $1, true) returning id`, email).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from users where id = $1`, userID) })
+
+	now := time.Now().UTC().Truncate(time.Second)
+	secretA := "test-session-key-alpha-" + strings.Repeat("a", 20)
+	secretB := "test-session-key-bravo-" + strings.Repeat("b", 20)
+	store := &Store{
+		DB:              db.New(pool),
+		Secret:          secretA,
+		Names:           Names(false),
+		IdleTimeout:     15 * time.Minute,
+		AbsoluteTimeout: 12 * time.Hour,
+		PolicySource:    SourceNewDefault,
+		Now:             func() time.Time { return now },
+	}
+
+	// 1. dontRemember session must STILL be capped at 15m idle (not 24h) and 12h absolute.
+	sess, err := store.Create(ctx, userID, "127.0.0.1", "TestUA", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := sess.ExpiresAt.Sub(now); diff != 15*time.Minute {
+		t.Fatalf("dontRemember expires_at delta = %v, want 15m", diff)
+	}
+	if diff := sess.AbsoluteExpiresAt.Sub(now); diff != 12*time.Hour {
+		t.Fatalf("absolute_expires_at delta = %v, want 12h", diff)
+	}
+
+	makeReq := func(tok, sigSecret string, dontRemember, background bool) *http.Request {
+		r := httptest.NewRequest("GET", "/api/app/session", nil)
+		c := store.Names.SessionToken + "=" + SignCookieValue(tok, sigSecret)
+		if dontRemember {
+			c += "; " + store.Names.DontRemember + "=" + SignCookieValue("true", sigSecret)
+		}
+		r.Header.Set("Cookie", c)
+		if background {
+			r.Header.Set(BackgroundHeader, "1")
+		}
+		return r
+	}
+
+	// 2. After 4 minutes (> 3m scaled updateAge): background poll MUST NOT extend expires_at.
+	now = now.Add(4 * time.Minute)
+	rec := httptest.NewRecorder()
+	got, err := store.Get(ctx, rec, makeReq(sess.Token, secretA, true, true), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("background poll get failed: %v", err)
+	}
+	if !got.Session.ExpiresAt.Equal(sess.ExpiresAt) {
+		t.Fatalf("background poll extended expires_at from %v to %v", sess.ExpiresAt, got.Session.ExpiresAt)
+	}
+
+	// 3. Human request at +4 minutes DOES slide dontRemember session to now+15m, and omits Max-Age.
+	rec = httptest.NewRecorder()
+	got, err = store.Get(ctx, rec, makeReq(sess.Token, secretA, true, false), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("human get failed: %v", err)
+	}
+	if !got.Session.ExpiresAt.Equal(now.Add(15 * time.Minute)) {
+		t.Fatalf("dontRemember session did not slide: got %v want %v", got.Session.ExpiresAt, now.Add(15*time.Minute))
+	}
+	if sc := rec.Header().Get("Set-Cookie"); sc == "" || strings.Contains(sc, "Max-Age=") {
+		t.Fatalf("dontRemember refresh cookie must omit Max-Age, got %q", sc)
+	}
+
+	// 4. Rotate secret to [B, A]: cookie signed with A is accepted and re-signed with B.
+	store.Secret = secretB
+	store.PreviousSecret = secretA
+	now = now.Add(1 * time.Minute) // < 3m slide threshold, so refresh does not trigger; re-sign still must!
+	rec = httptest.NewRecorder()
+	got, err = store.Get(ctx, rec, makeReq(sess.Token, secretA, true, false), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("dual-secret get failed: %v", err)
+	}
+	setCookies := rec.Header().Values("Set-Cookie")
+	wantSessionCookie := store.Names.SessionToken + "=" + SignCookieValue(sess.Token, secretB)
+	foundResigned := false
+	for _, sc := range setCookies {
+		if strings.HasPrefix(sc, wantSessionCookie) && !strings.Contains(sc, "Max-Age=") {
+			foundResigned = true
+		}
+	}
+	if !foundResigned {
+		t.Fatalf("expected cookie re-signed with secret B without Max-Age, got %v", setCookies)
+	}
+
+	// 5. After 16 minutes idle without human activity: session expires and is deleted.
+	now = now.Add(16 * time.Minute)
+	rec = httptest.NewRecorder()
+	got, err = store.Get(ctx, rec, makeReq(sess.Token, secretB, true, false), Options{})
+	if err != nil || got != nil {
+		t.Fatalf("expected nil after 16m idle, got %+v err=%v", got, err)
+	}
+	var count int
+	_ = pool.QueryRow(ctx, `select count(*) from sessions where token = $1`, sess.Token).Scan(&count)
+	if count != 0 {
+		t.Fatal("expired idle session row must be deleted")
+	}
+
+	// 6. Impersonation session under IdleTimeout > 1h (e.g. 8h) and AbsoluteTimeout = 12h
+	// MUST NEVER slide/extend (even without dont_remember cookie), and when re-signed
+	// during secret rotation must omit Max-Age.
+	var impAdminID string
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified, role) values ('Imp Rot Admin', $1, true, 'admin') returning id`,
+		"imp-rot-"+GenerateID(8)+"@example.invalid").Scan(&impAdminID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from users where id = $1`, impAdminID) })
+	store.IdleTimeout = 8 * time.Hour
+	store.AbsoluteTimeout = 12 * time.Hour
+	impTok := GenerateID(32)
+	impExp := now.Add(40 * time.Minute)
+	if _, err := pool.Exec(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, impersonated_by, auth_method)
+values ($1, $2, $3, $3, $4, 'impersonation')`, userID, impTok, impExp, impAdminID); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	got, err = store.Get(ctx, rec, makeReq(impTok, secretA, false, false), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("impersonation get under dual secrets failed: %v", err)
+	}
+	if !got.Session.ExpiresAt.Equal(impExp) {
+		t.Fatalf("impersonation session extended under 8h idle limit: before=%v after=%v", impExp, got.Session.ExpiresAt)
+	}
+	resignedImp := false
+	for _, sc := range rec.Header().Values("Set-Cookie") {
+		if strings.HasPrefix(sc, store.Names.SessionToken+"="+SignCookieValue(impTok, secretB)) {
+			if strings.Contains(sc, "Max-Age=") {
+				t.Fatalf("re-signed impersonation cookie must omit Max-Age: %q", sc)
+			}
+			resignedImp = true
+		}
+	}
+	if !resignedImp {
+		t.Fatalf("expected impersonation cookie re-signed under secret B without Max-Age, got %v", rec.Header().Values("Set-Cookie"))
+	}
+}
+
+func TestSessionProvenanceForcesImpersonation(t *testing.T) {
+	adminID := "11111111-1111-4111-8111-111111111111"
+	saml := "saml"
+	passkey := "passkey"
+	provID := "saml:22222222-2222-4222-8222-222222222222"
+	issuer := "https://idp.example/saml"
+	clientID := "oidc-client"
+
+	for _, staleMethod := range []*string{&saml, &passkey, nil} {
+		s := Session{
+			ImpersonatedBy: &adminID,
+			AuthMethod:     staleMethod,
+			AuthProviderID: &provID,
+			AuthIssuer:     &issuer,
+			AuthClientID:   &clientID,
+		}
+		got := s.Provenance()
+		if got != (AuthProvenance{Method: "impersonation"}) {
+			t.Fatalf("impersonated Session.Provenance() = %+v, want {Method: impersonation} with empty IdP fields", got)
+		}
+	}
+
+	// Non-impersonated session preserves its provenance fields.
+	blank := "   "
+	regular := Session{
+		ImpersonatedBy: &blank,
+		AuthMethod:     &saml,
+		AuthProviderID: &provID,
+		AuthIssuer:     &issuer,
+		AuthClientID:   &clientID,
+	}
+	got := regular.Provenance()
+	if got.Method != saml || got.ProviderID != provID || got.Issuer != issuer || got.ClientID != clientID {
+		t.Fatalf("regular Session.Provenance() = %+v", got)
+	}
+}
+
+func TestStoreClampOnReadAndMultiReplicaTTLRefresh(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	var prevIdle, prevAbs int
+	var prevSource string
+	if err := pool.QueryRow(ctx, `select session_idle_seconds, session_absolute_seconds, session_limits_source from installation_settings where id = true`).Scan(&prevIdle, &prevAbs, &prevSource); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `update installation_settings set session_idle_seconds = $1, session_absolute_seconds = $2, session_limits_source = $3 where id = true`, prevIdle, prevAbs, prevSource)
+	})
+	if _, err := pool.Exec(ctx, `update installation_settings set session_idle_seconds = 28800, session_absolute_seconds = 43200, session_limits_source = 'legacy_preserved' where id = true`); err != nil {
+		t.Fatal(err)
+	}
+
+	var userID, adminID string
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified) values ('Clamp User', $1, true) returning id`,
+		"clamp-user-"+GenerateID(8)+"@example.invalid").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified, role) values ('Clamp Admin', $1, true, 'admin') returning id`,
+		"clamp-admin-"+GenerateID(8)+"@example.invalid").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `update users set role = 'user', disabled_at = now() where id = $1`, adminID)
+		_, _ = pool.Exec(context.Background(), `delete from sessions where user_id in ($1, $2) or impersonated_by = $2::text`, userID, adminID)
+		_, _ = pool.Exec(context.Background(), `delete from users where id in ($1, $2)`, userID, adminID)
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	secret := "test-clamp-secret-" + strings.Repeat("x", 24)
+	database := db.New(pool)
+
+	// Replica B starts on legacy 8h/12h with a 30s TTL refresh.
+	replicaB := &Store{
+		DB:               database,
+		Secret:           secret,
+		Names:            Names(false),
+		Now:              func() time.Time { return now },
+		LimitsRefreshTTL: 30 * time.Second,
+	}
+	replicaB.SetLimits(8*time.Hour, 12*time.Hour, SourceLegacy, false)
+
+	// Also build an env-overridden store to prove !EnvOverride is respected.
+	envStore := &Store{
+		DB:               database,
+		Secret:           secret,
+		Names:            Names(false),
+		Now:              func() time.Time { return now },
+		LimitsRefreshTTL: 30 * time.Second,
+	}
+	envStore.SetLimits(2*time.Hour, 12*time.Hour, SourceConfigured, true)
+
+	// Seed a regular session expiring in 7h (well before legacy 8h SlideThreshold)
+	// and an impersonated session expiring in 45m.
+	regTok := GenerateID(32)
+	regOrigExp := now.Add(7 * time.Hour)
+	regAbsExp := now.Add(12 * time.Hour)
+	if _, err := pool.Exec(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, created_at, updated_at)
+values ($1, $2, $3, $4, $5, $5)`, userID, regTok, regOrigExp, regAbsExp, now); err != nil {
+		t.Fatal(err)
+	}
+	impTok := GenerateID(32)
+	impOrigExp := now.Add(45 * time.Minute)
+	if _, err := pool.Exec(ctx, `insert into sessions (user_id, token, expires_at, absolute_expires_at, impersonated_by, auth_method, created_at, updated_at)
+values ($1, $2, $3, $3, $4, 'impersonation', $5, $5)`, userID, impTok, impOrigExp, adminID, now); err != nil {
+		t.Fatal(err)
+	}
+
+	makeReq := func(tok string, background bool) *http.Request {
+		r := httptest.NewRequest("GET", "/api/app/session", nil)
+		r.Header.Set("Cookie", replicaB.Names.SessionToken+"="+SignCookieValue(tok, secret))
+		if background {
+			r.Header.Set(BackgroundHeader, "1")
+		}
+		return r
+	}
+
+	// Simulate Replica A adopting 15m/12h in installation_settings.
+	if _, err := pool.Exec(ctx, `update installation_settings set session_idle_seconds = 900, session_absolute_seconds = 43200, session_limits_source = 'configured', updated_at = now() where id = true`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before TTL (10s): Replica B still sees cached 8h/legacy_preserved.
+	now = now.Add(10 * time.Second)
+	if lim := replicaB.Limits(); lim.IdleSeconds != 28800 || lim.Source != SourceLegacy {
+		t.Fatalf("replicaB refreshed before TTL: %+v", lim)
+	}
+
+	// After TTL (35s total): Replica B converges onto adopted 900s/configured,
+	// while envStore keeps its env override (7200s).
+	now = now.Add(25 * time.Second)
+	if lim := replicaB.Limits(); lim.IdleSeconds != 900 || lim.AbsoluteSeconds != 43200 || lim.Source != SourceConfigured {
+		t.Fatalf("replicaB did not converge after TTL: %+v", lim)
+	}
+	if lim := envStore.Limits(); lim.IdleSeconds != 7200 {
+		t.Fatalf("envStore ignored EnvOverride on TTL: %+v", lim)
+	}
+
+	// Taking over the new limits shortens the sessions that exist, in the
+	// database and without anybody using them.
+	var taken time.Time
+	var takenLimit *int
+	if err := pool.QueryRow(ctx, `select expires_at, idle_limit_seconds from sessions where token = $1`, regTok).Scan(&taken, &takenLimit); err != nil {
+		t.Fatal(err)
+	}
+	if !taken.UTC().Equal(now.Add(15*time.Minute)) || takenLimit == nil || *takenLimit != 900 {
+		t.Fatalf("existing session after taking over 15m = (%v, %v), want (%v, 900)", taken.UTC(), takenLimit, now.Add(15*time.Minute))
+	}
+	// A server that still holds the long limits may create one afterwards.
+	if _, err := pool.Exec(ctx, `update sessions set expires_at = $2, idle_limit_seconds = 28800, updated_at = $3 where token = $1`, regTok, regOrigExp, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading the 7h regular session on Replica B (even via background poll!)
+	// must IMMEDIATELY clamp expires_at down to now+15m in DB and update cookie Max-Age=900.
+	rec := httptest.NewRecorder()
+	got, err := replicaB.Get(ctx, rec, makeReq(regTok, true), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("replicaB.Get clamp failed: %v", err)
+	}
+	wantClamped := now.Add(15 * time.Minute)
+	if !got.Session.ExpiresAt.Equal(wantClamped) {
+		t.Fatalf("clamped session ExpiresAt = %v, want %v", got.Session.ExpiresAt, wantClamped)
+	}
+	var dbExp time.Time
+	if err := pool.QueryRow(ctx, `select expires_at from sessions where token = $1`, regTok).Scan(&dbExp); err != nil {
+		t.Fatal(err)
+	}
+	if !dbExp.UTC().Equal(wantClamped) {
+		t.Fatalf("DB expires_at not clamped: got %v want %v", dbExp.UTC(), wantClamped)
+	}
+	if sc := rec.Header().Get("Set-Cookie"); !strings.Contains(sc, "Max-Age=900") {
+		t.Fatalf("clamped cookie must update Max-Age=900, got %q", sc)
+	}
+
+	// Clamping must also respect a tighter absolute_expires_at (e.g. abs = now+10m < idle 15m).
+	tightAbs := now.Add(10 * time.Minute)
+	if _, err := pool.Exec(ctx, `update sessions set expires_at = $2, absolute_expires_at = $3 where token = $1`,
+		regTok, now.Add(30*time.Minute), tightAbs); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	got, err = replicaB.Get(ctx, rec, makeReq(regTok, false), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("tight-abs clamp failed: %v", err)
+	}
+	if !got.Session.ExpiresAt.Equal(tightAbs) {
+		t.Fatalf("tight-abs clamped ExpiresAt = %v, want %v", got.Session.ExpiresAt, tightAbs)
+	}
+	if sc := rec.Header().Get("Set-Cookie"); !strings.Contains(sc, "Max-Age=600") {
+		t.Fatalf("tight-abs clamped cookie must update Max-Age=600, got %q", sc)
+	}
+
+	// Impersonated session (45m remaining > 15m idle) must keep its fixed 1h bound untouched.
+	rec = httptest.NewRecorder()
+	got, err = replicaB.Get(ctx, rec, makeReq(impTok, false), Options{})
+	if err != nil || got == nil {
+		t.Fatalf("impersonated get under 15m idle failed: %v", err)
+	}
+	if !got.Session.ExpiresAt.Equal(impOrigExp) {
+		t.Fatalf("impersonated session altered under 15m idle: got %v want %v", got.Session.ExpiresAt, impOrigExp)
+	}
+}
+
+// Every kind of session at once, as the start-up step sees them.
+func TestShortenExistingSessions(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var userID string
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified) values ('Shorten', $1, true) returning id`, "shorten-"+GenerateID(8)+"@example.invalid").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from users where id = $1`, userID) })
+	now := time.Now().UTC().Truncate(time.Second)
+	seed := func(created, used, expires, absolute time.Duration, limit any, impersonator any) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `insert into sessions (user_id, token, created_at, updated_at, expires_at, absolute_expires_at, idle_limit_seconds, impersonated_by)
+values ($1, $2, $3, $4, $5, $6, $7, $8) returning id::text`, userID, GenerateID(32), now.Add(created), now.Add(used), now.Add(expires), now.Add(absolute), limit, impersonator).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	read := func(id string) (expires, absolute time.Duration, limit *int) {
+		t.Helper()
+		var e, a time.Time
+		if err := pool.QueryRow(ctx, `select expires_at, absolute_expires_at, idle_limit_seconds from sessions where id = $1`, id).Scan(&e, &a, &limit); err != nil {
+			t.Fatal(err)
+		}
+		return e.Sub(now), a.Sub(now), limit
+	}
+	const h, m = time.Hour, time.Minute
+	store := func(idle, abs time.Duration, source string) *Store {
+		s := &Store{DB: db.New(pool), Now: func() time.Time { return now }}
+		s.SetLimits(idle, abs, source, source == SourceConfigured)
+		return s
+	}
+	apply := func(s *Store) {
+		t.Helper()
+		if _, err := s.ShortenExistingSessions(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An installation that keeps its limits changes nothing, not even a
+	// session with "Remember me" switched off.
+	notRemembered := seed(-h, -h, 11*h, 11*h, nil, nil)
+	remembered := seed(-h, -30*m, 7*h+30*m, 11*h, nil, nil)
+	apply(store(8*h, 12*h, SourceLegacy))
+	if e, a, l := read(notRemembered); e != 11*h || a != 11*h || l != nil {
+		t.Fatalf("earlier limits changed a session: %v %v %v", e, a, l)
+	}
+	if e, a, l := read(remembered); e != 7*h+30*m || a != 11*h || l != nil {
+		t.Fatalf("earlier limits changed a session: %v %v %v", e, a, l)
+	}
+
+	// 15 minutes and 4 hours.
+	inactive := seed(-6*h, -5*h, 3*h, 6*h, nil, nil)
+	impersonated := seed(-10*m, -10*m, 50*m, 50*m, nil, userID)
+	already := seed(-h, -2*m, 13*m, 3*h, 900, nil)
+	apply(store(15*m, 4*h, SourceConfigured))
+	if e, _, _ := read(inactive); e > 0 {
+		t.Fatalf("inactive for 5 hours, still valid for %v", e)
+	}
+	for name, id := range map[string]string{"remembered": remembered, "not remembered": notRemembered} {
+		if e, a, l := read(id); e != 15*m || a != 3*h || l == nil || *l != 900 {
+			t.Fatalf("%s: %v idle, %v total, limit %v; want 15m, 3h, 900", name, e, a, l)
+		}
+	}
+	if e, a, _ := read(already); e != 13*m || a != 3*h {
+		t.Fatalf("a session within the limits changed: %v %v", e, a)
+	}
+	if e, a, l := read(impersonated); e != 50*m || a != 50*m || l != nil {
+		t.Fatalf("impersonation session changed: %v %v %v", e, a, l)
+	}
+
+	// Applying it again, or with higher limits, changes nothing.
+	apply(store(15*m, 4*h, SourceConfigured))
+	apply(store(10*h, 20*h, SourceConfigured))
+	if e, a, l := read(remembered); e != 15*m || a != 3*h || *l != 900 {
+		t.Fatalf("higher limits changed a session: %v %v %v", e, a, *l)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"dingodocs/internal/app/authcore"
 	"dingodocs/internal/app/findings"
 	"dingodocs/internal/app/integrationsops"
 	"dingodocs/internal/app/reports"
@@ -44,7 +45,7 @@ func main() {
 }
 
 func usage() error {
-	names := "serve, migrate, verify-report-exports, verify-evidence, erase-client, siem-resend"
+	names := "serve, migrate, verify-report-exports, verify-evidence, erase-client, siem-resend, reencrypt-auth-secrets"
 	for _, c := range tooling.Commands() {
 		names += ", " + c.Name
 	}
@@ -52,7 +53,7 @@ func usage() error {
 }
 
 func known(command string) bool {
-	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "erase-client" || command == "siem-resend" {
+	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "erase-client" || command == "siem-resend" || command == "reencrypt-auth-secrets" {
 		return true
 	}
 	for _, c := range tooling.Commands() {
@@ -88,6 +89,8 @@ func run(ctx context.Context, args []string) error {
 		return runVerifyEvidence(ctx, args[1:])
 	case "siem-resend":
 		return runResendSIEM(ctx, args[1:])
+	case "reencrypt-auth-secrets":
+		return runReencryptAuthSecrets(ctx, args[1:])
 	case "-h", "--help", "help":
 		return usage()
 	}
@@ -255,6 +258,44 @@ func runResendSIEM(ctx context.Context, args []string) error {
 	return audit.RunResendSIEM(ctx, server.NewDeps(ctx, cfg, database).Audit, args, os.Stdout)
 }
 
+func runReencryptAuthSecrets(ctx context.Context, args []string) error {
+	opts, help, err := authcore.ParseReencryptArgs(args)
+	if err != nil {
+		return err
+	}
+	if help {
+		_, _ = fmt.Fprint(os.Stdout, authcore.ReencryptAuthSecretsUsage())
+		return nil
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	if err := authcore.ValidateReencryptConfig(cfg); err != nil {
+		return err
+	}
+	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	report, err := authcore.ReencryptAuthSecrets(ctx, database, cfg.AuthSecret, cfg.PreviousAuthSecret, opts, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if !cfg.Production && strings.TrimSpace(cfg.Get("INTEGRATION_ENCRYPTION_KEY")) == "" {
+		// integrationcrypto falls back to BETTER_AUTH_SECRET outside production.
+		fmt.Fprintln(os.Stderr, "INTEGRATION_ENCRYPTION_KEY is not set, so stored integration credentials were encrypted with the earlier BETTER_AUTH_SECRET. This command does not change them. Set INTEGRATION_ENCRYPTION_KEY to that earlier secret, or enter the credentials again.")
+	}
+	if report.TotalFailed > 0 {
+		return fmt.Errorf("reencrypt-auth-secrets failed on %d field(s), see failedRows and nextSteps in the report", report.TotalFailed)
+	}
+	return nil
+}
+
 func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -265,6 +306,11 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	}
 	for _, w := range cfg.ProductionWarnings() {
 		logx.Warn(w.Event, w.Fields)
+	}
+	if !cfg.Production && cfg.PreviousAuthSecret != "" {
+		logx.Warn("config.previous_auth_secret_configured", map[string]any{
+			"detail": "BETTER_AUTH_PREVIOUS_SECRET is set for secret rotation; remove it once re-encryption is complete and old sessions have expired",
+		})
 	}
 	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
 	if err != nil {
@@ -319,6 +365,7 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	if err != nil {
 		return err
 	}
+	server.ApplySessionLimits(ctx, deps)
 	addr := net.JoinHostPort(cfg.Host, cfg.Port)
 	srv := &http.Server{
 		Addr:              addr,

@@ -17,6 +17,9 @@ param storageContainerName string
 param keyVaultName string
 param databaseUrlSecretUri string
 param betterAuthSecretUri string
+param betterAuthPreviousSecretUri string = ''
+param sessionIdleMinutes string = ''
+param sessionAbsoluteHours string = ''
 param integrationEncryptionKeySecretUri string
 param entraClientSecretUri string
 param smtpPasswordSecretUri string
@@ -77,6 +80,14 @@ var baseSecrets = [
   }
 ]
 
+var previousAuthSecrets = !empty(betterAuthPreviousSecretUri) ? [
+  {
+    name: 'better-auth-previous-secret'
+    keyVaultUrl: betterAuthPreviousSecretUri
+    identity: uamiId
+  }
+] : []
+
 var entraSecrets = !empty(entraClientSecretUri) ? [
   {
     name: 'entra-client-secret'
@@ -93,7 +104,7 @@ var smtpSecrets = !empty(smtpPasswordSecretUri) ? [
   }
 ] : []
 
-var allSecrets = concat(baseSecrets, entraSecrets, smtpSecrets)
+var allSecrets = concat(baseSecrets, previousAuthSecrets, entraSecrets, smtpSecrets)
 
 var resolvedOrigin = !empty(publicOrigin) ? publicOrigin : 'https://ca-${namePrefix}-${environment}.${env.properties.defaultDomain}'
 
@@ -184,6 +195,18 @@ var baseEnv = [
   { name: 'AZURE_KEY_VAULT_NAME', value: keyVaultName }
 ]
 
+var previousAuthEnv = !empty(betterAuthPreviousSecretUri) ? [
+  { name: 'BETTER_AUTH_PREVIOUS_SECRET', secretRef: 'better-auth-previous-secret' }
+] : []
+
+var sessionIdleEnv = !empty(sessionIdleMinutes) ? [
+  { name: 'SESSION_IDLE_MINUTES', value: sessionIdleMinutes }
+] : []
+
+var sessionAbsoluteEnv = !empty(sessionAbsoluteHours) ? [
+  { name: 'SESSION_ABSOLUTE_HOURS', value: sessionAbsoluteHours }
+] : []
+
 var entraEnv = (!empty(entraTenantId) && !empty(entraClientId) && !empty(entraClientSecretUri)) ? [
   { name: 'ENTRA_TENANT_ID', value: entraTenantId }
   { name: 'ENTRA_CLIENT_ID', value: entraClientId }
@@ -235,7 +258,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             cpu: json('1.0')
             memory: '2Gi'
           }
-          env: concat(baseEnv, entraEnv, smtpPassEnv)
+          env: concat(baseEnv, previousAuthEnv, sessionIdleEnv, sessionAbsoluteEnv, entraEnv, smtpPassEnv)
           probes: [
             {
               type: 'Startup'

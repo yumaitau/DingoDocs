@@ -221,7 +221,11 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 		rejectWith(resolution.Reason, resolution.UserID, code)
 		return
 	}
-	sess, err := h.createSession(ctx, r, resolution.UserID, SAMLACSPath, func(context.Context) (bool, error) { return sso.IdpEnforcesMFA, nil })
+	sess, err := h.createSession(ctx, r, resolution.UserID, SAMLACSPath, func(context.Context) (bool, error) { return sso.IdpEnforcesMFA, nil }, session.AuthProvenance{
+		Method:     "saml",
+		ProviderID: "saml:" + org.ID,
+		Issuer:     strings.TrimSpace(sso.Issuer),
+	})
 	if err != nil {
 		var guard *errSecondFactorRedirect
 		if errors.As(err, &guard) {
@@ -245,7 +249,7 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, session.EncodeURIComponent(org.ID), session.CookieOptions{
 		MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: h.jar.names.Secure || h.production, SameSite: "lax",
 	}))
-	destination := VerifyRelayState(h.secret, org.ID, relayState, h.now())
+	destination := VerifyRelayStateAny(h.allSecrets(), org.ID, relayState, h.now())
 	redirect(w, h.appOrigin+destination)
 }
 
@@ -328,7 +332,7 @@ func (h *handler) ssoContinue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slug, callback := "", ""
-	if plain, err := SymmetricDecrypt(h.secret, ticket); err == nil {
+	if plain, _, err := SymmetricDecryptAny(h.allSecrets(), ticket); err == nil {
 		var parsed struct {
 			S *string  `json:"s"`
 			C *string  `json:"c"`

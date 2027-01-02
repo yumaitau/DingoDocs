@@ -38,7 +38,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 ### Procedure
 
 1. Temporarily ensure `SIGN_UP_MODE=open` (or pre-configured Entra/OIDC SSO) only during the 15-minute bootstrap window.
-2. Register **two** separate platform administrator accounts (for break-glass redundancy and separation of duties during peer review/QA) and enrol **TOTP MFA** on both immediately.
+2. Register **two** separate platform administrator accounts (for break-glass redundancy and separation of duties during peer review/QA) and enrol a second factor on both immediately: an authenticator app, or a passkey with a PIN or biometrics. With only one administrator, a lost passkey means [working in the database](#a-lost-passkey-or-authenticator).
 3. Capture both platform administrator user UUIDs from PostgreSQL (`SELECT id, email FROM users;`) and add them comma-separated to `BETTER_AUTH_ADMIN_USER_IDS`.
 4. Have each administrator create or join an organisation so both hold an active organisation membership (in-app notifications are delivered to active organisation memberships; email alerts also require SMTP/SES).
 5. Lock account creation by setting **`SIGN_UP_MODE=invite`** (for mixed internal + invited client portal users) or **`SIGN_UP_MODE=closed`** (for SSO/SCIM-only enclaves) and confirm `REQUIRE_EMAIL_VERIFICATION=true` (when SMTP is active).
@@ -54,44 +54,116 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ## 2. SOP-02: Secret and encryption key rotation
 
-- **Trigger:** Scheduled 180-day rotation, staff departure, or suspected credential exposure. `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` are exceptions: change them only after a suspected exposure.
+- **Trigger:** Scheduled 180-day rotation, staff departure, or suspected credential exposure. `INTEGRATION_ENCRYPTION_KEY` is an exception: change it only after a suspected exposure. `BETTER_AUTH_SECRET` supports zero-lockout dual-secret rotation with `BETTER_AUTH_PREVIOUS_SECRET` and `dingodocs reencrypt-auth-secrets`.
 - **Roles required:** Azure Key Vault Secrets Officer / RHEL `dingodocs` admin / Kubernetes cluster admin + PostgreSQL DBA.
 
 ### Impact matrix by secret
 
-| Secret                                       | Rotation impact                                                                                                                                                                                                           | Coordinated action required                                                                                                                                             |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`                         | **Ends all browser sessions and makes every stored authenticator secret and backup code unreadable. Everybody who signs in with an authenticator app is locked out, administrators included. Only a passkey still works** | **Do not rotate on a schedule.** After a suspected exposure, follow [Changing the sign-in secret](#changing-the-sign-in-secret)                                         |
-| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                                                                                                                                                                      | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                      |
-| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                                                                                                                                                                       | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                    |
-| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                                                                                                                                                           | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                |
-| `INTEGRATION_ENCRYPTION_KEY`                 | **Stored integration credentials become unreadable (webhooks, notification channels, Jira, AI, organisation SSO)**                                                                                                        | **Do not change on a schedule.** There is no re-encryption tool. After a suspected exposure, back up PostgreSQL, change the key and enter every stored credential again |
+| Secret                                       | Rotation impact                                                                                                                                                                                         | Coordinated action required                                                                                                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                         | Zero-lockout when rotated with `BETTER_AUTH_PREVIOUS_SECRET` and `dingodocs reencrypt-auth-secrets`. Active sessions, TOTP codes, backup codes, and OAuth tokens keep working and upgrade transparently | Follow [Changing the sign-in secret](#changing-the-sign-in-secret) (new secret as second one everywhere → swap → run `dingodocs reencrypt-auth-secrets` → remove `BETTER_AUTH_PREVIOUS_SECRET`) |
+| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                                                                                                                                                    | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                                              |
+| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                                                                                                                                                     | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                                            |
+| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                                                                                                                                         | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                                        |
+| `INTEGRATION_ENCRYPTION_KEY`                 | **Stored integration credentials become unreadable (webhooks, notification channels, Jira, AI, organisation SSO)**                                                                                      | **Do not change on a schedule.** There is no re-encryption tool. After a suspected exposure, back up PostgreSQL, change the key and enter every stored credential again                         |
 
 ::: warning
-**Never print or commit secrets.** On RHEL Podman, rotate a secret by creating a versioned secret name (for example `dingodocs_smtp_password_v2`), updating the Quadlet `Secret=` line, running `systemctl --user daemon-reload && systemctl --user restart dingodocs-app.service`, and removing the old secret with `podman secret rm`. For `BETTER_AUTH_SECRET`, follow the steps below and keep the old secret until step 6.
+**Never print or commit secrets.** On RHEL Podman, rotate a secret by creating a versioned secret name (for example `dingodocs_smtp_password_v2`), updating the Quadlet `Secret=` line, running `systemctl --user daemon-reload && systemctl --user restart dingodocs-app.service`, and removing the old secret with `podman secret rm`. For `BETTER_AUTH_SECRET`, follow the two rollouts below.
 :::
 
 ### Changing the sign-in secret
 
-`BETTER_AUTH_SECRET` signs sessions and encrypts authenticator secrets and backup codes. There is no second key and no conversion. After a change, a correct authenticator code fails with an error, so everybody's second factor has to be cleared and set up again.
+`BETTER_AUTH_SECRET` signs session cookies and authentication tokens, and encrypts stored authenticator secrets, backup codes, and OAuth provider tokens. DingoDocs accepts an optional `BETTER_AUTH_PREVIOUS_SECRET` alongside `BETTER_AUTH_SECRET`: every new cookie, token, and ciphertext is signed or encrypted with `BETTER_AUTH_SECRET`, while incoming cookies, verification tokens, authenticator secrets, backup codes, and OAuth tokens are verified or decrypted against `[BETTER_AUTH_SECRET, BETTER_AUTH_PREVIOUS_SECRET]` and upgraded to the primary secret automatically.
 
-1. Announce a maintenance window. Close access for everybody except the administrators, for example at the reverse proxy. From step 4 until each person has enrolled again, a password alone opens their account.
-2. Back up PostgreSQL, and keep the old secret in the secret store until step 6 has succeeded.
-3. Replace the secret, restart every replica and check `/api/ready`. Wait until no replica with the old secret is running: `/api/ready` does not show which secret a replica uses.
-4. Clear the second factors, which nobody can use any more:
-   ```sql
-   BEGIN;
-   UPDATE users SET two_factor_enabled = false WHERE two_factor_enabled;
-   DELETE FROM two_factor;
-   COMMIT;
+The change takes **two rollouts**. A server that already signs with the new secret writes cookies and authenticator secrets that a server knowing only the old one can't read. So first every server learns the new secret, and only then does any server use it. With a single server that you stop and start, the order is the same and just as quick.
+
+Every server must already run a version that knows `BETTER_AUTH_PREVIOUS_SECRET`. Finish an upgrade before you start.
+
+| Step                    | `BETTER_AUTH_SECRET` | `BETTER_AUTH_PREVIOUS_SECRET` |
+| ----------------------- | -------------------- | ----------------------------- |
+| Before                  | old                  | not set                       |
+| First rollout           | old                  | **new**                       |
+| Second rollout          | **new**              | **old**                       |
+| After the re-encryption | new                  | not set                       |
+
+`BETTER_AUTH_PREVIOUS_SECRET` simply means "the other secret that is also accepted". In the first rollout it holds the new one.
+
+1. Back up PostgreSQL (SOP-05). Generate a new secret: `openssl rand -hex 32`.
+2. **First rollout.** Leave `BETTER_AUTH_SECRET` as it is. Set `BETTER_AUTH_PREVIOUS_SECRET` to the **new** secret on every server and restart them. Nothing changes for anybody yet.
+3. Wait until **no** server runs without the new setting. Each one logs `config.previous_auth_secret_configured` at start-up, and `/api/ready` returns `200`. Don't go on before that.
+4. **Second rollout.** Swap the two values: `BETTER_AUTH_SECRET` is now the new secret and `BETTER_AUTH_PREVIOUS_SECRET` the old one. Restart the servers, one after the other if you like. Sessions, authenticator codes, recovery codes and links in emails keep working on both kinds of server.
+5. Wait until every server runs with the swapped values. Then re-encrypt what is stored, with the same two settings:
+   ```bash
+   dingodocs reencrypt-auth-secrets --dry-run
+   dingodocs reencrypt-auth-secrets
    ```
-   Passkey sign-in keeps working, but an organisation that requires MFA still asks those people for an authenticator app.
-5. Sign in with a password, open **Account security** and set up the authenticator again. Sign out and confirm that the next sign-in asks for the new code.
-6. Open access in groups, ask people to enrol at once and check who still has to: `SELECT email FROM users WHERE NOT two_factor_enabled;`. Only an organisation whose MFA rule covers the person, with no grace period left, forces enrolment. If you need that, set the rule to all users with 0 days of grace before you open access. Delete the old secret when everybody has enrolled.
+   Run it inside the running container, for example `podman exec dingodocs-app dingodocs reencrypt-auth-secrets`, `docker compose exec app dingodocs reencrypt-auth-secrets`, `kubectl exec deploy/<name> -- dingodocs reencrypt-auth-secrets` or `az containerapp exec`. It can run while people work, and can be repeated.
+6. Check that the report says `"totalFailed": 0`. If not, `failedRows` names each row by table, column and ID, and `nextSteps` says what to do. Values are never printed. Failed rows were not changed. Keep `BETTER_AUTH_PREVIOUS_SECRET` until you have dealt with them:
+   - `two_factor.secret`: this person's authenticator app works with neither secret. [Reset their sign-in methods](#a-lost-passkey-or-authenticator), and they enrol again.
+   - `two_factor.backup_codes`: the person creates new recovery codes in **Account security**.
+   - `accounts.access_token` or `accounts.refresh_token`: a stored identity provider token. Sign-in isn't affected, and the token is replaced at the next sign-in through that provider.
+   - Everything failed: one of the two secrets is wrong. Correct it before doing anything else.
+7. Wait 12 hours, or your `SESSION_ABSOLUTE_HOURS`. By then every session that still used the old secret has been renewed or has ended. After a suspected exposure, don't wait: people who weren't active since step 4 sign in again, and nothing else is lost.
+8. Remove `BETTER_AUTH_PREVIOUS_SECRET` and restart every server. `config.previous_auth_secret_configured` no longer appears in the start-up log. Sign in once with an authenticator code.
 
-**Going back:** before step 4, put the old secret back and restart. The old authenticator codes work again. After step 4, going back means restoring the backup, which loses everything recorded since. Do it only before step 6. If you later restore a backup from before the change, repeat step 4.
+**Going back:** up to step 7, swap the two values back and restart every server. If step 5 already ran, run it again after that. Both secrets stay accepted, so nobody loses a second factor in either direction. During steps 2 and 3, removing the setting is enough.
 
-**What was rehearsed:** these steps, on one development server with one account. Not rehearsed: several replicas, an organisation that requires MFA, passkeys, and restoring the backup after step 4. Rehearse them on a restored copy of your own installation first.
+**Where to set it**
+
+- **Docker Compose:** `BETTER_AUTH_PREVIOUS_SECRET` in `.env`.
+- **RHEL Podman:** create the secret `dingodocs_better_auth_previous_secret`, then remove the `#` in front of its `Secret=` line in `dingodocs-app.container`.
+- **Helm:** `secretEnv.BETTER_AUTH_PREVIOUS_SECRET`, or the same key in the secret you provide with `existingSecret` or `externalSecret`. With your own secret, restart the pods yourself: `kubectl rollout restart`.
+- **Azure Container Apps:** `DINGODOCS_BETTER_AUTH_PREVIOUS_SECRET` for `deploy-azure.sh`, which stores it in Key Vault. New values in Key Vault don't restart the app by themselves. Restart the active revision after each rollout: `az containerapp revision restart`.
+
+**Outside production**, a server without `INTEGRATION_ENCRYPTION_KEY` encrypts integration credentials (webhooks, Jira, AI, single sign-on client secrets) with `BETTER_AUTH_SECRET`. This procedure does not cover them: after the second rollout they can't be read. Set `INTEGRATION_ENCRYPTION_KEY` to the **old** `BETTER_AUTH_SECRET` before you start, or enter the credentials again. Production servers always have their own key and aren't affected.
+
+### A lost passkey or authenticator
+
+Somebody who has a second factor can only change their sign-in methods after signing in with it. Somebody who lost every one of them needs an administrator.
+
+**Another platform administrator is available:** they call the reset. It removes all passkeys, the authenticator app, recovery codes and trusted devices of that account, and ends its sessions. Pending password reset links stop working too.
+
+```bash
+curl -fsS -X POST https://<PUBLIC_ORIGIN>/api/auth/admin/reset-second-factors \
+  -H 'content-type: application/json' -H 'origin: https://<PUBLIC_ORIGIN>' \
+  --cookie "$ADMIN_SESSION_COOKIE" --data '{"userId":"<USER_ID>"}'
+```
+
+- Check first that the request really comes from that person, by a route other than email.
+- The administrator has to be signed in with their own second factor, if they have one. It isn't possible for one's own account or while impersonating.
+- The action is recorded as `platform_admin.user.second_factors_reset`, and the other platform administrators are notified.
+- The person then signs in with their password and enrols a new passkey or authenticator app under **Account security**. This works while an MFA requirement blocks everything else.
+
+**The only administrator lost theirs:** use the database. Back it up first, and have a second person check the address. Replace `admin@example.com` in all places. The account keeps its password.
+
+<!-- recovery-sql -->
+
+```sql
+BEGIN;
+-- Has to show exactly one account, and the right one. Otherwise: ROLLBACK;
+SELECT id, email, role FROM users WHERE email = 'admin@example.com';
+INSERT INTO audit_events (organisation_id, action, target_type, target_id, metadata)
+SELECT (SELECT m.organisation_id FROM organisation_members m
+        WHERE m.user_id = u.id AND m.deleted_at IS NULL
+        ORDER BY m.organisation_id LIMIT 1),
+       'platform_admin.user.second_factors_reset', 'user', u.id::text,
+       '{"via": "database"}'::jsonb
+FROM users u WHERE u.email = 'admin@example.com';
+DELETE FROM passkeys
+WHERE user_id = (SELECT id FROM users WHERE email = 'admin@example.com');
+DELETE FROM two_factor
+WHERE user_id = (SELECT id FROM users WHERE email = 'admin@example.com');
+DELETE FROM verification_tokens
+WHERE value = (SELECT id::text FROM users WHERE email = 'admin@example.com');
+DELETE FROM sessions
+WHERE user_id = (SELECT id FROM users WHERE email = 'admin@example.com')
+   OR lower(impersonated_by) = (SELECT id::text FROM users WHERE email = 'admin@example.com');
+UPDATE users SET two_factor_enabled = false, updated_at = now()
+WHERE email = 'admin@example.com';
+COMMIT;
+```
+
+Then sign in with the password, enrol a new second factor straight away, and add a second platform administrator (SOP-01).
 
 ---
 
@@ -278,7 +350,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
      LIMIT 25;
      ```
    - **After an outage:** nothing has to be done. Events wait in the queue and are tried again, at first after seconds, later once an hour. They are kept for more than 7 days of attempts while the SIEM can't be reached or answers with an error. After its return, the last ones arrive within about an hour.
-   - **Given up:** `siem.deadLetter` above 0 means that events were set aside: the SIEM was away for longer, or it refused an event for its content ten times (HTTP `400`, `413`, `415` or `422`). Look at `last_error` in the query above and correct the cause. Then run this where the server runs, with its settings:
+   - **Given up:** `siem.deadLetter` above 0 means that events were set aside: the SIEM was away for longer, or it refused an event for its content ten times, not counting the attempts of an outage (HTTP `400`, `413`, `415` or `422`). Look at `last_error` in the query above and correct the cause. Then run this where the server runs, with its settings:
      ```bash
      dingodocs siem-resend --dry-run                 # how many events there are
      dingodocs siem-resend                           # queue them again

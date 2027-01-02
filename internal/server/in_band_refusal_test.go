@@ -100,6 +100,8 @@ func TestRefusalsAnsweredWithoutARefusalStatusLeaveOneEntry(t *testing.T) {
 		{"portal posture export by staff", "consultant", "GET", "/api/portal/posture/export", "", false, 422, "Client portal access is required", 1},
 		{"MFA policy", "read_only", "POST", "/api/app/platform/save-mfa-policy", `{"mfaMode":"optional"}`, false, 200, "Permission denied", 1},
 		{"MFA policy while impersonating", "organisation_owner", "POST", "/api/app/platform/save-mfa-policy", `{"mfaMode":"optional"}`, true, 200, "impersonating", 1},
+		{"session limits", "read_only", "POST", "/api/app/platform/adopt-default-session-limits", `{}`, false, 200, "Permission denied", 1},
+		{"session limits while impersonating", "organisation_owner", "POST", "/api/app/platform/adopt-default-session-limits", `{}`, true, 200, "impersonating", 1},
 		{"API key creation", "read_only", "POST", "/api/app/integrationsops/create-api-key", `{}`, false, 200, "Permission denied", 1},
 		{"refusal by status", "read_only", "POST", "/api/app/integrationsops/revoke-api-key", `{}`, false, 403, "permission_denied", 1},
 

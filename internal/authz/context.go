@@ -116,7 +116,7 @@ func (res *Resolver) Session(w http.ResponseWriter, r *http.Request) (*session.R
 		}
 		cached.mu.Unlock()
 	}
-	result, err := res.Sessions.Get(r.Context(), w, r, session.Options{})
+	result, err := res.Sessions.Get(r.Context(), w, r, session.Options{DisableRefresh: session.IsBackgroundRequest(r)})
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (res *Resolver) OrganisationContext(w http.ResponseWriter, r *http.Request)
 		return Actor{}, apperr.PermissionDenied(string(DataExport), "no active organisation membership")
 	}
 	audit.SetPrincipal(r.Context(), audit.Principal{OrganisationID: org.OrganisationID, ActorID: s.User.ID})
-	decision, err := LoadMFAEnforcement(r.Context(), res.DB, s.User.ID, org.OrganisationID, org.Role)
+	decision, err := LoadMFAEnforcementForSession(r.Context(), res.DB, s.User.ID, org.OrganisationID, org.Role, s.Session.Provenance())
 	if err != nil {
 		return Actor{}, err
 	}
@@ -204,7 +204,7 @@ func (res *Resolver) OrganisationContext(w http.ResponseWriter, r *http.Request)
 			rawPath = r.URL.RawPath
 		}
 		if MFAAccessDecision(true, reqPath, r.Method) != MFAAllow || (rawPath != "" && MFAAccessDecision(true, rawPath, r.Method) != MFAAllow) {
-			return Actor{}, apperr.MFARequired()
+			return Actor{}, apperr.MFARequired(decision.Message)
 		}
 	}
 	impersonatedBy := ""

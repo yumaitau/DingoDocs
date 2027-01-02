@@ -981,12 +981,37 @@ func ssoAuditSummary(p securityPolicy) orderedObject {
 	out.Set("jitProvisioning", isTrue("jitProvisioning"))
 	out.Set("allowIdpInitiated", isTrue("allowIdpInitiated"))
 	out.Set("idpEnforcesMfa", isTrue("idpEnforcesMfa"))
+	out.Set(authz.OIDCMFAConfirmedKey, isTrue(authz.OIDCMFAConfirmedKey))
 	var scim any
 	if raw, ok := p.GetRaw("scimGroupRoles"); ok {
 		scim = json.RawMessage(raw)
 	}
 	out.Set("scimGroupRoles", scim)
 	return out
+}
+
+// oidcMFAMessage says what "the identity provider enforces MFA" means for the
+// provider just saved ("" when the option is off).
+func oidcMFAMessage(p securityPolicy, enforced bool) string {
+	if !enforced {
+		return ""
+	}
+	var policy map[string]any
+	_ = json.Unmarshal(p.JSON(), &policy)
+	sso, _ := policy["sso"].(map[string]any)
+	issuer, _ := sso["issuer"].(string)
+	kind, directory := authz.ClassifyOIDCIssuer(issuer)
+	switch {
+	case kind == authz.OIDCIssuerGoogle && len(authz.VerifiedDomains(policy)) == 0:
+		return " Google sign-ins do not count as multi-factor authentication yet: verify your Google Workspace domain under SCIM domains first."
+	case kind == authz.OIDCIssuerGoogle:
+		return " Google sign-ins with an account in one of your verified domains now count as multi-factor authentication."
+	case kind == authz.OIDCIssuerMicrosoft && directory == "":
+		return " Microsoft sign-ins do not count as multi-factor authentication: the issuer must contain your own directory (tenant) ID."
+	case kind == authz.OIDCIssuerShared:
+		return " Sign-ins through this provider do not count as multi-factor authentication, because anybody can have an account there."
+	}
+	return " Sign-ins through this provider now count as multi-factor authentication."
 }
 
 func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
@@ -1156,6 +1181,11 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			sso.Set("jitProvisioning", jit)
 			sso.Set("allowIdpInitiated", idpInit)
 			sso.Set("idpEnforcesMfa", idpMFA)
+			if protocol == "oidc" && idpMFA {
+				// The option did nothing for OIDC in earlier versions. Saving it
+				// now is what switches it on (see authz.OIDCMFAConfirmedKey).
+				sso.Set(authz.OIDCMFAConfirmedKey, true)
+			}
 			next.Set("sso", sso)
 			if protocol == "saml" {
 				effectiveEntryPoint := sso.GetString("entryPoint")
@@ -1186,9 +1216,152 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			return fail(err)
 		}
 		if protocol == "oidc" {
-			return stateResult{Message: "Per-org OIDC config stored. Deployment-wide env providers still apply; this config is for ACS/login redirect wiring."}
+			return stateResult{Message: "Per-org OIDC config stored. Deployment-wide env providers still apply; this config is for ACS/login redirect wiring." + oidcMFAMessage(after, idpMFA)}
 		}
 		return stateResult{Message: "SAML settings saved. Copy the entity ID and ACS URL below into your identity provider."}
+	}()
+	writeOK(w, state)
+}
+
+func (h *handler) isPlatformAdminActor(ctx context.Context, actor authz.Actor) bool {
+	if authz.Role(actor.Role) == authz.PlatformAdministrator {
+		return true
+	}
+	for _, id := range strings.Split(h.d.Config.Get("BETTER_AUTH_ADMIN_USER_IDS"), ",") {
+		if trimmed := strings.TrimSpace(id); trimmed != "" && strings.EqualFold(trimmed, actor.UserID) {
+			return true
+		}
+	}
+	var role *string
+	if err := h.d.DB.System().QueryRow(ctx, `select role from users where id = $1 limit 1`, actor.UserID).Scan(&role); err == nil && role != nil {
+		for _, part := range strings.Split(*role, ",") {
+			if strings.TrimSpace(part) == "admin" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *handler) canManageInstallationSessionLimits(ctx context.Context, actor authz.Actor) bool {
+	if h.isPlatformAdminActor(ctx, actor) {
+		return true
+	}
+	r := authz.Role(actor.Role)
+	if r != authz.OrganisationOwner && r != authz.OrganisationAdministrator {
+		return false
+	}
+	var orgCount int
+	if err := h.d.DB.System().QueryRow(ctx, `select count(*) from organisations where deleted_at is null`).Scan(&orgCount); err != nil {
+		return false
+	}
+	return orgCount <= 1
+}
+
+// adoptDefaultSessionLimits switches an existing installation from the
+// preserved 8-hour idle limit to the 15-minute idle / 12-hour absolute
+// defaults in installation_settings, clamping active non-impersonated sessions
+// and recording the audit event atomically in one transaction.
+func (h *handler) adoptDefaultSessionLimits(w http.ResponseWriter, r *http.Request) {
+	const fallback = "Could not update session limits"
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.UserManage, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		h.writeStateActionError(w, r, actor, err, fallback)
+		return
+	}
+	if err := authz.RefuseImpersonation(r.Context(), actor, "session_policy:manage", "change installation session limits"); err != nil {
+		h.writeStateActionError(w, r, actor, err, fallback)
+		return
+	}
+	state := func() stateResult {
+		if h.d.Sessions.HasEnvOverride() {
+			return stateResult{Error: "Session limits are currently set via SESSION_IDLE_MINUTES or SESSION_ABSOLUTE_HOURS in the environment. Update or remove those variables to change them."}
+		}
+		if !h.canManageInstallationSessionLimits(r.Context(), actor) {
+			authz.RecordInBandRefusal(h.auditLogger(), r, actor, apperr.PermissionDenied("session_policy:manage", "only a platform administrator can change installation session limits"))
+			return stateResult{Error: "Only a platform administrator can change installation-wide session limits on a multi-organisation server."}
+		}
+		idleSec := int(session.DefaultIdleTimeout / time.Second)
+		absSec := int(session.DefaultAbsoluteTTL / time.Second)
+		var alreadyAdopted bool
+		var currentIdle, currentAbs int
+		var currentSource string
+		err := h.d.DB.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var lockedIdle, lockedAbs int
+			var lockedSource string
+			err := q.QueryRow(ctx, `select session_idle_seconds, session_absolute_seconds, session_limits_source
+from installation_settings
+where id = true
+for update`).Scan(&lockedIdle, &lockedAbs, &lockedSource)
+			if db.IsNoRows(err) {
+				fallbackBefore := h.d.Sessions.Limits()
+				lockedIdle = fallbackBefore.IdleSeconds
+				lockedAbs = fallbackBefore.AbsoluteSeconds
+				lockedSource = fallbackBefore.Source
+				if lockedSource != session.SourceLegacy {
+					alreadyAdopted = true
+					currentIdle, currentAbs, currentSource = lockedIdle, lockedAbs, lockedSource
+					return nil
+				}
+				if _, err := q.Exec(ctx, `insert into installation_settings (id, session_idle_seconds, session_absolute_seconds, session_limits_source, updated_at)
+values (true, $1, $2, $3, now())
+on conflict (id) do update
+set session_idle_seconds = excluded.session_idle_seconds,
+    session_absolute_seconds = excluded.session_absolute_seconds,
+    session_limits_source = excluded.session_limits_source,
+    updated_at = now()`, idleSec, absSec, session.SourceConfigured); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			} else {
+				if lockedSource != session.SourceLegacy {
+					alreadyAdopted = true
+					currentIdle, currentAbs, currentSource = lockedIdle, lockedAbs, lockedSource
+					return nil
+				}
+				if _, err := q.Exec(ctx, `update installation_settings
+set session_idle_seconds = $1,
+    session_absolute_seconds = $2,
+    session_limits_source = $3,
+    updated_at = now()
+where id = true`, idleSec, absSec, session.SourceConfigured); err != nil {
+					return err
+				}
+			}
+			// Both expiry times of the sessions that exist follow at once.
+			if _, err := session.ShortenSessions(ctx, q, time.Now(), session.DefaultIdleTimeout, session.DefaultAbsoluteTTL, ""); err != nil {
+				return err
+			}
+			return h.d.Audit.Record(ctx, audit_meta(r), auditEvent(actor, "installation.session_limits.updated",
+				nil,
+				map[string]any{
+					"idleSeconds":     lockedIdle,
+					"absoluteSeconds": lockedAbs,
+					"source":          lockedSource,
+				},
+				map[string]any{
+					"idleSeconds":     idleSec,
+					"absoluteSeconds": absSec,
+					"source":          session.SourceConfigured,
+				}).withTarget("installation_settings", "default").Event)
+		})
+		if err != nil {
+			return stateResult{Error: userFacing(err, fallback)}
+		}
+		if alreadyAdopted {
+			if currentIdle >= 60 && currentAbs >= 900 && currentSource != "" {
+				h.d.Sessions.SetLimits(time.Duration(currentIdle)*time.Second, time.Duration(currentAbs)*time.Second, currentSource, false)
+			}
+			return stateResult{Message: "Session limits are already updated."}
+		}
+		h.d.Sessions.SetLimits(session.DefaultIdleTimeout, session.DefaultAbsoluteTTL, session.SourceConfigured, false)
+		return stateResult{Message: "Session limits updated to 15 minutes idle and 12 hours maximum."}
 	}()
 	writeOK(w, state)
 }

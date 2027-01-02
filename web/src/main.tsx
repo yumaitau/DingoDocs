@@ -5,6 +5,7 @@ import { RouterProvider } from "react-router";
 import { createAppRouter } from "@/app/router";
 import { ApiError } from "@/lib/api";
 import { startLoadHold } from "@/lib/load-hold";
+import { hasUnsavedInput } from "@/lib/session-activity";
 import "@/styles/globals.css";
 
 const queryClient = new QueryClient({
@@ -14,6 +15,9 @@ const queryClient = new QueryClient({
       retry: (count, error) =>
         !(error instanceof ApiError && error.status < 500) && count < 2,
       refetchOnWindowFocus: false,
+      // The session may have ended while offline. A failed refetch would
+      // replace the page, and the text typed into it, with the sign-in page.
+      refetchOnReconnect: () => !hasUnsavedInput(),
     },
   },
 });

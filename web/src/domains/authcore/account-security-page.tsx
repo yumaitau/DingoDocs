@@ -8,7 +8,7 @@ import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { describeBrowser } from "@/lib/browser";
 import { usePageTitle } from "@/lib/head";
 import { qrCode } from "@/lib/qr-code";
-import { sessionQueryKey, useSession } from "@/lib/session";
+import { sessionQueryKey, useSession, type SessionLimits } from "@/lib/session";
 import { authClient } from "./auth-client";
 import {
   formatTotpSecret,
@@ -30,6 +30,8 @@ export type PasskeySummary = {
   name: string | null;
   deviceType: string | null;
   backedUp: boolean;
+  /** false: only used without a PIN or biometrics; null: not known yet. */
+  userVerified?: boolean | null;
   createdAt: string;
 };
 
@@ -39,7 +41,21 @@ type SecurityData = {
   devices: Device[];
   passkeys?: PasskeySummary[];
   currentSessionId: string;
+  sessionLimits?: SessionLimits;
 };
+
+export function formatSessionDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "15 minutes";
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600;
+    return hours === 1 ? "1 hour" : `${hours} hours`;
+  }
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  }
+  return seconds === 1 ? "1 second" : `${seconds} seconds`;
+}
 
 export const accountSecurityKey = ["authcore", "account-security"] as const;
 
@@ -76,6 +92,9 @@ export default function AccountSecurityPage() {
   });
   if (query.isError) throw query.error;
   const data = query.data;
+  const limits = data?.sessionLimits ?? session.data?.sessionLimits;
+  const idleLabel = formatSessionDuration(limits?.idleSeconds ?? 900);
+  const absoluteLabel = formatSessionDuration(limits?.absoluteSeconds ?? 43200);
   return (
     <>
       <PageHeader
@@ -89,8 +108,13 @@ export default function AccountSecurityPage() {
             className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
           >
             {session.data?.organisation?.name ?? "Your organisation"} requires
-            an authenticator app. Set one up under Multi-factor authentication
-            and save your recovery codes. The other pages open once you finish.
+            multi-factor authentication. Register a passkey, sign in with a
+            registered passkey, or set up an authenticator app below (or sign in
+            through your organisation&apos;s trusted identity provider). The
+            other pages open once you finish.
+            {session.data?.mfa.message ? (
+              <span className="mt-2 block">{session.data.mfa.message}</span>
+            ) : null}
           </p>
         ) : null}
         {data ? (
@@ -104,8 +128,8 @@ export default function AccountSecurityPage() {
           <div className="border-b p-5">
             <h2 className="font-semibold">Signed-in devices</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Sessions end after about eight hours without use and after 12
-              hours at the latest. You can end them at any time.
+              Sessions end after {idleLabel} without use and after{" "}
+              {absoluteLabel} at the latest. You can end them at any time.
             </p>
             {mfaBlocked ? (
               <p className="mt-2 text-xs text-amber-800">
@@ -608,7 +632,9 @@ export function SecurityControls({
       <section className="rounded-xl border bg-paper p-5">
         <h2 className="font-semibold">Passkeys</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Register a platform authenticator or hardware security key.
+          Register a platform authenticator or hardware security key. A passkey
+          counts as multi-factor authentication when it asks for a PIN,
+          fingerprint or face.
         </p>
         <form onSubmit={addPasskey} className="mt-4 flex flex-wrap gap-2">
           <input
@@ -683,6 +709,12 @@ export function SecurityControls({
                             {passkey.backedUp ? "Synced" : "Device-bound"} ·
                             added {formatDateTime(passkey.createdAt, timeZone)}
                           </p>
+                          {passkey.userVerified === false ? (
+                            <p className="mt-0.5 text-xs text-amber-800">
+                              Does not count as multi-factor authentication. Set
+                              a PIN or biometrics for it, then sign in with it.
+                            </p>
+                          ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <Button

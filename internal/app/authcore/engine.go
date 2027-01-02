@@ -28,9 +28,10 @@ import (
 type Engine struct {
 	d *app.Deps
 
-	secret     string
-	names      session.CookieNames
-	production bool
+	secret         string
+	previousSecret string
+	names          session.CookieNames
+	production     bool
 	// localIPFallback mirrors isDevelopment()||isTest() (getIP falls back to
 	// 127.0.0.1 when no trusted header is present).
 	localIPFallback          bool
@@ -116,12 +117,24 @@ func (c *rc) cookies() map[string]string {
 	return session.ParseCookieHeader(session.CookieHeader(c.r))
 }
 
+func (e *Engine) secrets() []string {
+	var out []string
+	if e.secret != "" {
+		out = append(out, e.secret)
+	}
+	if e.previousSecret != "" && e.previousSecret != e.secret {
+		out = append(out, e.previousSecret)
+	}
+	return out
+}
+
 func (c *rc) signedCookie(name string) (string, bool) {
 	raw, ok := c.cookies()[name]
 	if !ok || raw == "" {
 		return "", false
 	}
-	return session.VerifySignedValue(raw, c.e.secret)
+	v, _, ok := session.VerifySignedValueAny(raw, c.e.secrets())
+	return v, ok
 }
 
 func (e *Engine) cookieName(name string) string {
@@ -183,6 +196,13 @@ func (c *rc) deleteSessionCookie(skipDontRemember bool) {
 // setSessionCookie mirrors setSessionCookie(ctx, session, dontRememberMe).
 // dontRemember nil = keep whatever the dont_remember cookie says.
 func (c *rc) setSessionCookie(token string, dontRemember *bool) {
+	c.setSessionCookieFor(token, time.Time{}, dontRemember)
+}
+
+// setSessionCookieFor writes the signed session cookie, capping Max-Age to
+// expiresAt when non-zero so replacement sessions near absolute_expires_at do
+// not advertise a longer browser cookie lifetime than the server session.
+func (c *rc) setSessionCookieFor(token string, expiresAt time.Time, dontRemember *bool) {
 	_, hasDontRemember := c.signedCookie(c.e.names.DontRemember)
 	dr := hasDontRemember
 	if dontRemember != nil {
@@ -190,12 +210,19 @@ func (c *rc) setSessionCookie(token string, dontRemember *bool) {
 	}
 	var maxAge *int
 	if !dr {
-		v := int(session.ExpiresIn / time.Second)
+		v := int(c.e.d.Sessions.Idle() / time.Second)
+		if !expiresAt.IsZero() {
+			rem := max(1, int(expiresAt.Sub(c.e.now())/time.Second))
+			if rem < v {
+				v = rem
+			}
+		}
 		maxAge = &v
 	}
 	c.removeSetCookie(c.e.names.SessionToken)
 	session.SetSessionCookie(c.sink(), c.e.names, c.e.production, c.e.secret, token, maxAge)
 	if dr {
+		c.removeSetCookie(c.e.names.DontRemember)
 		c.setSignedCookie(c.e.names.DontRemember, "true", c.e.authCookieOptions(nil))
 	} else if hasDontRemember {
 		c.expireCookie(c.e.names.DontRemember, c.e.authCookieOptions(nil))
@@ -211,7 +238,7 @@ func (c *rc) currentSession() (*session.Result, error) {
 	if c.sessionLoaded {
 		return c.session, nil
 	}
-	res, err := c.e.d.Sessions.Get(c.ctx, c.sink(), c.r, session.Options{})
+	res, err := c.e.d.Sessions.Get(c.ctx, c.sink(), c.r, session.Options{DisableRefresh: session.IsBackgroundRequest(c.r)})
 	if err != nil {
 		return nil, err
 	}

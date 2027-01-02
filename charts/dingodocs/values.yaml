@@ -45,11 +45,18 @@ env:
   STORAGE_PROVIDER: s3
   PORT: "3000"
   S3_FORCE_PATH_STYLE: "false"
+  # Optional session limits, for example "15" and "12". Empty keeps the limits
+  # stored in the installation.
+  SESSION_IDLE_MINUTES: ""
+  SESSION_ABSOLUTE_HOURS: ""
 
 secretEnv:
   DATABASE_URL: ""
   BETTER_AUTH_SECRET: ""
   INTEGRATION_ENCRYPTION_KEY: ""
+  # Optional: only while BETTER_AUTH_SECRET is being changed. With
+  # existingSecret or externalSecret, add the key there instead.
+  BETTER_AUTH_PREVIOUS_SECRET: ""
 
 existingSecret: ""
 extraEnvFrom: []

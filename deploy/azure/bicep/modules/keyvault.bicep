@@ -10,7 +10,10 @@ param databaseUrl string
 @secure()
 param betterAuthSecret string
 @secure()
+param betterAuthPreviousSecret string = ''
+@secure()
 param integrationEncryptionKey string
+param hasBetterAuthPreviousSecret bool = false
 param hasEntraSecret bool = false
 param hasSmtpSecret bool = false
 @secure()
@@ -64,6 +67,13 @@ resource secAuth 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: kv
   name: 'dingodocs-better-auth-secret'
   properties: { value: betterAuthSecret }
+}
+
+// Only while the sign-in secret is being changed.
+resource secAuthPrevious 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (hasBetterAuthPreviousSecret) {
+  parent: kv
+  name: 'dingodocs-better-auth-previous-secret'
+  properties: { value: betterAuthPreviousSecret }
 }
 
 resource secEnc 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
@@ -131,6 +141,7 @@ resource diagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' 
 output keyVaultName string = kv.name
 output databaseUrlUri string = secDb.properties.secretUri
 output betterAuthUri string = secAuth.properties.secretUri
+output betterAuthPreviousUri string = hasBetterAuthPreviousSecret ? secAuthPrevious!.properties.secretUri : ''
 output integrationEncryptionUri string = secEnc.properties.secretUri
 output entraSecretUri string = hasEntraSecret ? secEntra!.properties.secretUri : ''
 output smtpSecretUri string = hasSmtpSecret ? secSmtp!.properties.secretUri : ''

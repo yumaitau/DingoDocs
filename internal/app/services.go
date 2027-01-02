@@ -287,6 +287,12 @@ type AuthSessionCreate struct {
 	DontRemember bool
 	// TrustsIdPMFA decides the SAML ACS exception (nil = not trusted).
 	TrustsIdPMFA func(ctx context.Context) (bool, error)
+	// Provenance recorded on the created session row for live MFA policy checks.
+	AuthMethod     string
+	AuthProviderID string
+	AuthIssuer     string
+	AuthClientID   string
+	AuthTenant     string
 }
 
 // AuthHookError is a Better Auth APIError raised by a hook: write

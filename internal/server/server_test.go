@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -314,5 +316,75 @@ func TestReadyReturns503WhenLocalStorageBecomesReadOnly(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/ready", nil))
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"not_ready"`) {
 		t.Fatalf("expected 503 not_ready on read-only storage, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestResolveSessionLimitsClampsAndLogsWarning(t *testing.T) {
+	cfg, err := config.FromEnv(func(k string) string {
+		switch k {
+		case "SESSION_IDLE_MINUTES":
+			return "180"
+		case "SESSION_ABSOLUTE_HOURS":
+			return "1"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	idle, abs, source, envOverride := resolveSessionLimits(context.Background(), cfg, nil)
+	_ = w.Close()
+	os.Stderr = origStderr
+	logged, _ := io.ReadAll(r)
+	_ = r.Close()
+
+	if idle != time.Hour || abs != time.Hour || !envOverride || source != "configured" {
+		t.Fatalf("resolveSessionLimits = (%v, %v, %q, %v), want (1h, 1h, configured, true)", idle, abs, source, envOverride)
+	}
+	if !strings.Contains(string(logged), `"event":"session.limits.clamped"`) || !strings.Contains(string(logged), `"level":"warn"`) {
+		t.Fatalf("expected session.limits.clamped warn log, got %q", string(logged))
+	}
+}
+
+// installation_settings exists but can't be read: nobody gets the short limits
+// by accident, and the log says so.
+func TestUnreadableSessionLimitsKeepTheLongOnes(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = "pg_catalog"
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	idle, abs, source, envOverride := resolveSessionLimits(context.Background(), nil, db.New(pool))
+	_ = w.Close()
+	os.Stderr = origStderr
+	logged, _ := io.ReadAll(r)
+	if idle != 8*time.Hour || abs != 12*time.Hour || source != "legacy_preserved" || envOverride {
+		t.Fatalf("limits = (%v, %v, %q, %v), want the earlier 8h and 12h", idle, abs, source, envOverride)
+	}
+	if !strings.Contains(string(logged), `"event":"session.limits.load_failed"`) || !strings.Contains(string(logged), "longer limits") {
+		t.Fatalf("no clear warning: %q", logged)
 	}
 }

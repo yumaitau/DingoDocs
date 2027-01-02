@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import { ApiError, authRedirectForError } from "@/lib/api";
+import { trackUnsavedEditor } from "@/lib/session-activity";
 
 export type AuthRecovery = {
   href: string;
@@ -41,4 +42,5 @@ export function useUnsavedChangesWarning(
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty, bypassRef]);
+  useEffect(() => (dirty ? trackUnsavedEditor() : undefined), [dirty]);
 }

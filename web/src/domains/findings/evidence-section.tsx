@@ -16,6 +16,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { WorkspaceRefreshWarning } from "@/components/ui/workspace-refresh-warning";
 import { api, ApiError, identityHeaders } from "@/lib/api";
 import { canInlinePreviewEvidence } from "@/lib/evidence";
+import { holdSession } from "@/lib/session-activity";
 import {
   authRecoveryForError,
   type AuthRecovery,
@@ -580,6 +581,8 @@ export function EvidenceUploadZone({
     inFlight.current = true;
     setAuthRecovery(null);
     const formData = new FormData(event.currentTarget);
+    // The whole queue counts as activity, not only the current request.
+    const release = holdSession();
     // One request per file keeps each request within the server's upload cap.
     startTransition(async () => {
       try {
@@ -672,6 +675,7 @@ export function EvidenceUploadZone({
           await refreshEngagementQueries(queryClient);
         }
       } finally {
+        release();
         inFlight.current = false;
       }
     });

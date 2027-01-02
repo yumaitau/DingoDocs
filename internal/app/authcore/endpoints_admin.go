@@ -774,6 +774,13 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 		enableTwoFactor = tfBool
 		disableTwoFactor = !tfBool
 	}
+	if disableTwoFactor {
+		// Removing an authenticator is removing a second factor, also when the
+		// administrator does it to their own account.
+		if err := e.requireFactorChange(c, c.session, false); err != nil {
+			return nil, err
+		}
+	}
 	var u *userRow
 	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
@@ -1183,7 +1190,7 @@ func (e *Engine) adminImpersonate(c *rc) (any, error) {
 		return nil, statusOnly(401)
 	}
 	expires := e.now().Add(time.Hour)
-	s, err := e.createSession(c, target.ID, createSessionOpts{dontRemember: true, impersonatedBy: &actor.ID, expiresAt: &expires, absoluteExpiresAt: &expires})
+	s, err := e.createSession(c, target.ID, createSessionOpts{dontRemember: true, impersonatedBy: &actor.ID, expiresAt: &expires, absoluteExpiresAt: &expires, authMethod: "impersonation"})
 	if err != nil {
 		return nil, err
 	}

@@ -20,7 +20,7 @@ func (l *Logger) ResendSIEM(ctx context.Context, organisationID string, dryRun b
 	err := l.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		query := `with again as (
   update siem_deliveries
-  set status = 'queued', attempts = 0, available_at = now(), locked_at = null, failed_at = null, last_error = null
+  set status = 'queued', attempts = 0, content_refusals = 0, available_at = now(), locked_at = null, failed_at = null, last_error = null
   where status = 'dead_letter' and ($1 = '' or organisation_id::text = $1)
   returning organisation_id
 )

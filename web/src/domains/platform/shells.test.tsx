@@ -840,6 +840,50 @@ describe("signing out while a page is loading", () => {
     );
   });
 
+  it("does not ask for notifications before multi-factor set-up is finished", async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      Response.json({ notifications: [], unreadCount: 0 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient();
+    const shell = (blocked: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider
+          value={{
+            user: {
+              id: "u1",
+              name: "Case User",
+              email: "case@example.test",
+              emailVerified: true,
+              image: null,
+              timeZone: "Australia/Sydney",
+              twoFactorEnabled: false,
+              role: "user",
+            },
+            session: { id: "s1", expiresAt: "", createdAt: "" },
+            organisation: null,
+            isClient: false,
+            mfa: { inScope: true, satisfied: !blocked, blocked },
+          }}
+        >
+          <MemoryRouter>
+            <AppShell organisationName="Dingo Security" userName="Case User">
+              <p>Body</p>
+            </AppShell>
+          </MemoryRouter>
+        </SessionProvider>
+      </QueryClientProvider>
+    );
+    const asked = () =>
+      fetchMock.mock.calls.filter(([url]) => url === "/api/notifications");
+    const { rerender } = render(shell(true));
+    await screen.findByText("Body");
+    expect(asked()).toHaveLength(0);
+    rerender(shell(false));
+    await waitFor(() => expect(asked().length).toBeGreaterThan(0));
+    vi.unstubAllGlobals();
+  });
+
   it("hides admin-only sidebar and command palette routes for non-admin roles", async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },

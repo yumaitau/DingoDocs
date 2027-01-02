@@ -67,6 +67,9 @@ externalSecret:
       remoteKey: dingodocs-database-url
     - secretKey: BETTER_AUTH_SECRET
       remoteKey: dingodocs-better-auth-secret
+    # Only while the sign-in secret is being changed (the Key Vault secret must exist first):
+    # - secretKey: BETTER_AUTH_PREVIOUS_SECRET
+    #   remoteKey: dingodocs-better-auth-previous-secret
     - secretKey: INTEGRATION_ENCRYPTION_KEY
       remoteKey: dingodocs-integration-encryption-key
     - secretKey: ENTRA_CLIENT_ID

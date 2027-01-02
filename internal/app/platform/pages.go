@@ -12,6 +12,7 @@ import (
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
@@ -130,6 +131,19 @@ type ssoView struct {
 	JITProvisioning    bool    `json:"jitProvisioning"`
 	AllowIDPInitiated  bool    `json:"allowIdpInitiated"`
 	IDPEnforcesMFA     bool    `json:"idpEnforcesMfa"`
+	// IDPMFANeedsSaving: the option was stored by an earlier version, where it
+	// did nothing for OIDC. It has no effect until somebody saves it again.
+	IDPMFANeedsSaving bool `json:"idpMfaNeedsSaving"`
+}
+
+type sessionPolicyView struct {
+	IdleSeconds            int    `json:"idleSeconds"`
+	AbsoluteSeconds        int    `json:"absoluteSeconds"`
+	Source                 string `json:"source"`
+	EnvOverride            bool   `json:"envOverride"`
+	DefaultIdleSeconds     int    `json:"defaultIdleSeconds"`
+	DefaultAbsoluteSeconds int    `json:"defaultAbsoluteSeconds"`
+	CanAdoptDefaults       bool   `json:"canAdoptDefaults"`
 }
 
 type settingsData struct {
@@ -142,15 +156,16 @@ type settingsData struct {
 	RetentionPreview      []retentionCandidate `json:"retentionPreview"`
 	RetentionBytes        int64                `json:"retentionBytes"`
 	// RetentionBytesLabel is bytes.toLocaleString() (en-US grouping).
-	RetentionBytesLabel string           `json:"retentionBytesLabel"`
-	ActiveHolds         []legalHoldView  `json:"activeHolds"`
-	DataRegion          string           `json:"dataRegion"`
-	MFAMode             *string          `json:"mfaMode"`
-	MFAGracePeriodDays  *int             `json:"mfaGracePeriodDays"`
-	Jira                jiraDefaults     `json:"jira"`
-	ScimDomains         []scimDomainView `json:"scimDomains"`
-	SAML                samlURLs         `json:"saml"`
-	SSO                 ssoView          `json:"sso"`
+	RetentionBytesLabel string            `json:"retentionBytesLabel"`
+	ActiveHolds         []legalHoldView   `json:"activeHolds"`
+	DataRegion          string            `json:"dataRegion"`
+	MFAMode             *string           `json:"mfaMode"`
+	MFAGracePeriodDays  *int              `json:"mfaGracePeriodDays"`
+	SessionPolicy       sessionPolicyView `json:"sessionPolicy"`
+	Jira                jiraDefaults      `json:"jira"`
+	ScimDomains         []scimDomainView  `json:"scimDomains"`
+	SAML                samlURLs          `json:"saml"`
+	SSO                 ssoView           `json:"sso"`
 }
 
 // deploymentAuthBaseURL mirrors deploymentAuthBaseURL (saml-config.ts).
@@ -342,6 +357,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 		ScimGroupRolesJSON: pretty(scimRaw, scimOK), GroupRolesJSON: pretty(groupsRaw, groupsOK),
 		EmailAttribute: str(sso, "emailAttribute"), GroupsAttribute: str(sso, "groupsAttribute"),
 		JITProvisioning: isTrue("jitProvisioning"), AllowIDPInitiated: isTrue("allowIdpInitiated"), IDPEnforcesMFA: isTrue("idpEnforcesMfa"),
+		IDPMFANeedsSaving: sso.GetString("protocol") == "oidc" && isTrue("idpEnforcesMfa") && !isTrue(authz.OIDCMFAConfirmedKey),
 	}
 
 	// loadJiraFormDefaults: the API token is never sent to the client.
@@ -355,6 +371,18 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 			data.Jira.DefaultProjectKey = str(config, "projectKey")
 			data.Jira.DefaultIssueType = str(config, "issueType")
 		}
+	}
+	limits := h.d.Sessions.Limits()
+	envOverride := h.d.Sessions.HasEnvOverride()
+	canAdopt := actor.ImpersonatedBy == "" && !envOverride && limits.Source == session.SourceLegacy && h.canManageInstallationSessionLimits(r.Context(), actor)
+	data.SessionPolicy = sessionPolicyView{
+		IdleSeconds:            limits.IdleSeconds,
+		AbsoluteSeconds:        limits.AbsoluteSeconds,
+		Source:                 limits.Source,
+		EnvOverride:            envOverride,
+		DefaultIdleSeconds:     int(session.DefaultIdleTimeout / time.Second),
+		DefaultAbsoluteSeconds: int(session.DefaultAbsoluteTTL / time.Second),
+		CanAdoptDefaults:       canAdopt,
 	}
 	privateNoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, data)

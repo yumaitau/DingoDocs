@@ -4,6 +4,7 @@
 #
 # The first run creates the secrets. A repeat run needs the current ones in DINGODOCS_PG_ADMIN_PASSWORD,
 # DINGODOCS_BETTER_AUTH_SECRET and DINGODOCS_INTEGRATION_ENCRYPTION_KEY, and stops without them.
+# While the sign-in secret is being changed, put the second one in DINGODOCS_BETTER_AUTH_PREVIOUS_SECRET.
 #
 # Usage:
 #   ./deploy/azure/deploy-azure.sh \
@@ -14,6 +15,7 @@
 #     --network-mode Restricted \
 #     --image ghcr.io/yumaitau/dingodocs:1.0.0 \
 #     [--public-origin https://dingodocs.example.com] \
+#     [--session-idle-minutes 15] [--session-absolute-hours 12] \
 #     [--what-if]
 set -euo pipefail
 
@@ -33,6 +35,8 @@ REQUIRE_EMAIL_VERIFICATION="false"
 SMTP_HOST=""
 SMTP_PORT="587"
 EMAIL_FROM="DingoDocs <noreply@example.com>"
+SESSION_IDLE_MINUTES=""
+SESSION_ABSOLUTE_HOURS=""
 WHAT_IF=0
 SKIP_MIGRATE=0
 
@@ -51,10 +55,12 @@ while [[ $# -gt 0 ]]; do
     --smtp-host) SMTP_HOST="$2"; shift 2 ;;
     --smtp-port) SMTP_PORT="$2"; shift 2 ;;
     --email-from) EMAIL_FROM="$2"; shift 2 ;;
+    --session-idle-minutes) SESSION_IDLE_MINUTES="$2"; shift 2 ;;
+    --session-absolute-hours) SESSION_ABSOLUTE_HOURS="$2"; shift 2 ;;
     --what-if) WHAT_IF=1; shift ;;
     --skip-migrate) SKIP_MIGRATE=1; shift ;;
     -h|--help)
-      sed -n '2,20p' "$0"
+      sed -n '2,22p' "$0"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -133,7 +139,13 @@ PARAMS=(
   postgresAdminPassword="$POSTGRES_ADMIN_PASSWORD"
   betterAuthSecret="$BETTER_AUTH_SECRET"
   integrationEncryptionKey="$INTEGRATION_ENCRYPTION_KEY"
+  sessionIdleMinutes="$SESSION_IDLE_MINUTES"
+  sessionAbsoluteHours="$SESSION_ABSOLUTE_HOURS"
 )
+# Optional: only while the sign-in secret is being changed.
+if [[ -n "${DINGODOCS_BETTER_AUTH_PREVIOUS_SECRET:-}" ]]; then
+  PARAMS+=(betterAuthPreviousSecret="$DINGODOCS_BETTER_AUTH_PREVIOUS_SECRET")
+fi
 
 if [[ "$WHAT_IF" -eq 1 ]]; then
   echo "==> Running Bicep what-if preview (no changes applied)..."

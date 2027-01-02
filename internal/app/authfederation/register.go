@@ -29,6 +29,7 @@ type handler struct {
 	deps        *app.Deps
 	jar         cookieJar
 	secret      string
+	secrets     []string
 	appOrigin   string // origin of BETTER_AUTH_URL (ctx.context.baseURL origin)
 	authBaseURL string // <origin>/api/auth (ctx.context.baseURL)
 	cfgAuthURL  string // raw BETTER_AUTH_URL (deploymentAuthBaseURL)
@@ -41,6 +42,16 @@ type handler struct {
 	providerConfig *ProviderConfiguration
 	providers      *providerRegistry
 	clock          func() time.Time
+}
+
+func (h *handler) allSecrets() []string {
+	if len(h.secrets) > 0 {
+		return h.secrets
+	}
+	if h.secret != "" {
+		return []string{h.secret}
+	}
+	return nil
 }
 
 func (h *handler) now() time.Time {
@@ -85,10 +96,12 @@ func newHandler(d *app.Deps) (*handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	secrets := cfg.AuthSecrets()
 	h := &handler{
 		db: d.DB, sessions: d.Sessions, auth: d.Auth, deps: d,
-		jar:            cookieJar{names: d.Sessions.Names, production: cfg.Production, secret: cfg.AuthSecret},
+		jar:            cookieJar{names: d.Sessions.Names, production: cfg.Production, secret: cfg.AuthSecret, secrets: secrets, sessions: d.Sessions},
 		secret:         cfg.AuthSecret,
+		secrets:        secrets,
 		appOrigin:      appOrigin,
 		authBaseURL:    appOrigin + "/api/auth",
 		cfgAuthURL:     authURL,

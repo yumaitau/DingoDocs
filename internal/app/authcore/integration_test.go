@@ -502,7 +502,7 @@ func TestHarnessCleanupKeepsOtherPackagesRows(t *testing.T) {
 }
 
 func TestSignInSessionAndSignOut(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, map[string]string{"SESSION_IDLE_MINUTES": "25"})
 	email := unique("signin")
 	id := h.createUser(email, pw, true, false)
 	org := h.createOrg("Sign-in org")
@@ -513,7 +513,8 @@ func TestSignInSessionAndSignOut(t *testing.T) {
 	if r.status != 200 || r.body["token"] == nil || r.body["redirect"] != false || !setsSessionCookie(r) {
 		t.Fatalf("sign-in: %d %s", r.status, r.raw)
 	}
-	if !strings.Contains(r.header.Get("Set-Cookie"), "Max-Age=28800; Path=/; HttpOnly; SameSite=Lax") {
+	// 1500 = the SESSION_IDLE_MINUTES=25 this test sets, whatever the database holds.
+	if !strings.Contains(r.header.Get("Set-Cookie"), "Max-Age=1500; Path=/; HttpOnly; SameSite=Lax") {
 		t.Fatal("cookie attributes", r.header.Values("Set-Cookie"))
 	}
 	user := r.body["user"].(map[string]any)

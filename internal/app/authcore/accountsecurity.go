@@ -48,12 +48,16 @@ type PasskeySummary struct {
 	Name       *string `json:"name"`
 	DeviceType *string `json:"deviceType"`
 	BackedUp   bool    `json:"backedUp"`
-	CreatedAt  db.Time `json:"createdAt"`
+	// UserVerified is false when the passkey has only been used without a PIN
+	// or biometrics, so signing in with it doesn't count as MFA (null = not
+	// known yet).
+	UserVerified *bool   `json:"userVerified"`
+	CreatedAt    db.Time `json:"createdAt"`
 }
 
 // ListUserPasskeys lists the user's registered passkeys (passkeys: no RLS), newest first.
 func (s *AccountSecurity) ListUserPasskeys(ctx context.Context, userID string) ([]PasskeySummary, error) {
-	rows, err := s.d.DB.System().Query(ctx, `select id::text, name, device_type, backed_up, created_at
+	rows, err := s.d.DB.System().Query(ctx, `select id::text, name, device_type, backed_up, user_verified, created_at
 from passkeys where user_id = $1 order by created_at desc, id desc`, userID)
 	if err != nil {
 		return nil, err
@@ -62,7 +66,7 @@ from passkeys where user_id = $1 order by created_at desc, id desc`, userID)
 	out := []PasskeySummary{}
 	for rows.Next() {
 		var p PasskeySummary
-		if err := rows.Scan(&p.ID, &p.Name, &p.DeviceType, &p.BackedUp, &p.CreatedAt.Time); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.DeviceType, &p.BackedUp, &p.UserVerified, &p.CreatedAt.Time); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

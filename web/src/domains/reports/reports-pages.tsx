@@ -38,6 +38,7 @@ import {
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
+import { holdSession } from "@/lib/session-activity";
 import { cn, countLabel } from "@/lib/utils";
 import {
   CleanupCoverageNotice,
@@ -1339,16 +1340,37 @@ export function ReportPage() {
   const { id = "" } = useParams();
   const encodedId = encodeURIComponent(id);
   const key = ["reports", "report", id];
+  const pollingRef = useRef(false);
+  useEffect(() => {
+    pollingRef.current = false;
+  }, [id]);
   const { data, error } = useQuery({
     queryKey: key,
-    queryFn: () => api<ReportData>(`/api/app/reports/reports/${encodedId}`),
-    refetchInterval: (query) =>
-      reportPollInterval(query.state.data?.current.renderStatus),
+    queryFn: () =>
+      api<ReportData>(
+        `/api/app/reports/reports/${encodedId}`,
+        pollingRef.current
+          ? { headers: { "X-DingoDocs-Background": "1" } }
+          : undefined,
+      ),
+    refetchInterval: (query) => {
+      const interval = reportPollInterval(
+        query.state.data?.current.renderStatus,
+      );
+      pollingRef.current = interval !== false;
+      return interval;
+    },
   });
   usePageTitle(data?.report.title ?? "Report");
   throwIfNotFound(error);
   const refresh = useFormAction([key, ["reports", "list"]]);
   const generate = useFormAction([key]);
+  // Generation somebody started here counts as activity until it is done.
+  const [generationStarted, setGenerationStarted] = useState(false);
+  const generating =
+    generationStarted &&
+    reportPollInterval(data?.current.renderStatus) !== false;
+  useEffect(() => (generating ? holdSession() : undefined), [generating]);
   const revision = useFormAction([key, ["reports", "list"]]);
   const discard = useFormAction([key, ["reports", "list"]]);
   const transition = useFormAction([key, ["reports", "list"]]);
@@ -1567,9 +1589,10 @@ export function ReportPage() {
             </p>
             {canQueueGeneration ? (
               <form
-                onSubmit={(event) =>
-                  void generate.run(event, `${base}/queue-generation`)
-                }
+                onSubmit={(event) => {
+                  setGenerationStarted(true);
+                  void generate.run(event, `${base}/queue-generation`);
+                }}
                 className="mt-4 space-y-3"
               >
                 <fieldset>
