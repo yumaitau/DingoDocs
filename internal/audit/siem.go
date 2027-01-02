@@ -170,7 +170,8 @@ func (l *Logger) StartSIEMWorker(ctx context.Context) *SIEMWorker {
 // turn, each one's oldest first, so that the backlog of one organisation does
 // not hold up the others. "waiting" steps through the organisations along the
 // index instead of reading the whole backlog. More candidates than needed are
-// picked, because another server may hold some of them.
+// picked, because another server may hold some of them. "due" repeats the
+// conditions, because another server may have changed a row since it was picked.
 const siemClaimQuery = `with recursive clock as (
   select coalesce($1::timestamptz, now()) as at
 ), waiting as (
@@ -196,7 +197,8 @@ const siemClaimQuery = `with recursive clock as (
   select id, turn, available_at from candidates order by turn, available_at limit 4 * $2
 ), due as (
   select s.id from siem_deliveries s join picked p on p.id = s.id
-  where s.status in ('queued', 'retrying') or s.locked_at <= (select at from clock) - $3 * interval '1 second'
+  where (s.status in ('queued', 'retrying') and s.available_at <= (select at from clock))
+     or (s.status = 'running' and s.locked_at <= (select at from clock) - $3 * interval '1 second')
   order by p.turn, p.available_at
   limit $2
   for update of s skip locked
@@ -213,7 +215,8 @@ const siemKeepDelivered = 30 * 24 * time.Hour
 
 // ForgetDeliveredSIEM removes old confirmed deliveries in small steps and
 // returns how many. The latest one of every organisation stays, because the
-// status shows when it was.
+// status shows when it was. It is read from the index for each organisation, so
+// organisations that have long been quiet cost nothing extra.
 func (l *Logger) ForgetDeliveredSIEM(ctx context.Context) (int64, error) {
 	var total int64
 	before := l.now().UTC().Add(-siemKeepDelivered)
@@ -221,10 +224,12 @@ func (l *Logger) ForgetDeliveredSIEM(ctx context.Context) (int64, error) {
 		tag, err := l.DB.System().Exec(ctx, `delete from siem_deliveries where id in (
   select d.id from siem_deliveries d
   where d.status = 'delivered' and d.delivered_at < $1
-    and exists (select 1 from siem_deliveries later where later.status = 'delivered'
-      and later.organisation_id is not distinct from d.organisation_id
-      and (later.delivered_at, later.id) > (d.delivered_at, d.id))
-  limit 1000)`, before)
+    and d.id <> case when d.organisation_id is null
+      then (select l.id from siem_deliveries l where l.status = 'delivered' and l.organisation_id is null
+        order by l.delivered_at desc, l.id desc limit 1)
+      else (select l.id from siem_deliveries l where l.status = 'delivered' and l.organisation_id = d.organisation_id
+        order by l.delivered_at desc, l.id desc limit 1) end
+  order by d.delivered_at limit 1000)`, before)
 		if err != nil {
 			return total, err
 		}

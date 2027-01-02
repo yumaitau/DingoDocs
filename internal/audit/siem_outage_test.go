@@ -332,6 +332,60 @@ func TestSIEMDeliversOrganisationsInTurn(t *testing.T) {
 	}
 }
 
+// A server that picked an event just before another one put it back for later
+// must not send it early. The advisory lock holds the query at that point.
+func TestSIEMClaimChecksAgainWhatAnotherServerChanged(t *testing.T) {
+	o := newOutage(t)
+	ctx := context.Background()
+	pool := o.logger.DB.Pool
+	query := strings.Replace(siemClaimQuery, "), due as (", "), held as materialized (\n  select pg_advisory_xact_lock(7291)::text\n), due as (", 1)
+	query = strings.Replace(query, "join picked p on p.id = s.id", "join picked p on p.id = s.id cross join held", 1)
+	if strings.Count(query, "held") != 2 {
+		t.Fatal("the claim query has changed; adapt this test")
+	}
+	holder, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	if _, err := holder.Exec(ctx, `select pg_advisory_lock(7291)`); err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Exec(ctx, `select pg_advisory_unlock_all()`)
+
+	type result struct {
+		claimed int64
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		tag, err := pool.Exec(ctx, query, o.now.Add(time.Minute), 10, 120)
+		done <- result{tag.RowsAffected(), err}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := holder.QueryRow(ctx, `select exists (select 1 from pg_locks where locktype = 'advisory' and objid = 7291 and not granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the claim never reached the lock")
+		}
+	}
+	tag, err := holder.Exec(ctx, `update siem_deliveries set status = 'retrying', attempts = 1, available_at = $1 where status = 'queued'`, o.now.Add(time.Hour))
+	if err != nil || tag.RowsAffected() == 0 {
+		t.Fatal(tag, err)
+	}
+	if _, err := holder.Exec(ctx, `select pg_advisory_unlock(7291)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.claimed != 0 {
+		t.Errorf("%d events claimed although they wait for a later retry, %v", got.claimed, got.err)
+	}
+}
+
 func TestSIEMForgetsOldConfirmedDeliveries(t *testing.T) {
 	o := newOutage(t)
 	ctx := context.Background()
